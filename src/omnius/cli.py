@@ -20,7 +20,9 @@ import csv
 import gzip
 import json
 import re
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from typing import Annotated, Optional
 
@@ -88,6 +90,7 @@ def arvore(
     refazer: Annotated[Optional[list[str]], typer.Option(help="Status a coletar de novo: erro, nao_encontrado, ok.")] = None,
     pausa: Annotated[Optional[float], typer.Option(help="Segundos entre requisições (padrão: OMNIUS_PAUSA).")] = None,
     max_erros_seguidos: Annotated[int, typer.Option(help="Para a rodada após tantos erros seguidos.")] = 5,
+    paralelo: Annotated[int, typer.Option(help="Sessões do SEI trabalhando ao mesmo tempo.")] = 1,
 ) -> None:
     """Pesquisa cada processo do GAIJUL no SEI e grava a árvore de documentos."""
     cfg = carregar()
@@ -110,25 +113,44 @@ def arvore(
         typer.echo("nada a coletar")
         return
 
-    cliente = ClienteSEI(cfg, pausa)
+    # Cada trabalhador tem a sua sessão do SEI; o banco e o log ficam só na thread
+    # principal, que recebe os resultados à medida que saem.
+    local = threading.local()
+    clientes: list[ClienteSEI] = []
+    trava = threading.Lock()
+
+    def coletar(num: str):
+        t0 = time.monotonic()
+        cliente = getattr(local, "cliente", None)
+        req0 = cliente.requisicoes if cliente else 0
+        try:
+            if cliente is None:
+                cliente = ClienteSEI(cfg, pausa)
+                with trava:
+                    clientes.append(cliente)
+                cliente.login()
+                local.cliente = cliente
+            try:
+                arv = cliente.abrir_processo(num)
+            except SessaoExpirada:
+                cliente.login()
+                arv = cliente.abrir_processo(num)
+            erro = None
+        except Exception as e:  # volta para a thread principal registrar
+            arv, erro = None, f"{type(e).__name__}: {e}"
+        req = (cliente.requisicoes if cliente else 0) - req0
+        return num, arv, erro, int((time.monotonic() - t0) * 1000), req
+
     erros_seguidos = 0
     inicio = time.monotonic()
+    registrar("inicio", processos=len(alvos), paralelo=paralelo)
+    typer.echo(f"{len(alvos)} processos nesta rodada, {paralelo} sessões em paralelo")
+    executor = ThreadPoolExecutor(max_workers=paralelo)
+    futuros = [executor.submit(coletar, n) for n in alvos]
     try:
-        cliente.login()
-        registrar("inicio", processos=len(alvos), unidade=cliente.unidade_atual)
-        typer.echo(f"logado, unidade {cliente.unidade_atual}; {len(alvos)} processos nesta rodada")
-        for i, num in enumerate(alvos, 1):
-            t0, req0 = time.monotonic(), cliente.requisicoes
-            try:
-                try:
-                    arv = cliente.abrir_processo(num)
-                except SessaoExpirada:
-                    registrar("relogin", numero=num)
-                    cliente.login()
-                    arv = cliente.abrir_processo(num)
-            except Exception as e:  # registra e segue; erros seguidos param a rodada
-                ms, req = int((time.monotonic() - t0) * 1000), cliente.requisicoes - req0
-                erro = f"{type(e).__name__}: {e}"
+        for i, fut in enumerate(as_completed(futuros), 1):
+            num, arv, erro, ms, req = fut.result()
+            if erro:  # registra e segue; erros seguidos param a rodada
                 banco.marcar(num, "erro", ms=ms, requisicoes=req, erro=erro)
                 registrar("processo", numero=num, status="erro", ms=ms, req=req, erro=erro)
                 typer.echo(f"[{i}/{len(alvos)}] {num} ERRO {erro}")
@@ -140,7 +162,6 @@ def arvore(
                 continue
 
             erros_seguidos = 0
-            ms, req = int((time.monotonic() - t0) * 1000), cliente.requisicoes - req0
             if arv is None:
                 banco.marcar(num, "nao_encontrado", ms=ms, requisicoes=req)
                 registrar("processo", numero=num, status="nao_encontrado", ms=ms, req=req)
@@ -153,7 +174,11 @@ def arvore(
             aviso = "" if len(arv.documentos) == arv.esperados else f" (pastas declaram {arv.esperados})"
             typer.echo(f"[{i}/{len(alvos)}] {num} ok {len(arv.documentos)} docs{aviso} {req} req {ms} ms")
     finally:
-        cliente.fechar()
+        for f in futuros:
+            f.cancel()
+        executor.shutdown(wait=True)
+        for c in clientes:
+            c.fechar()
         duracao = int(time.monotonic() - inicio)
         registrar("fim", segundos=duracao, contagem=banco.contagem())
         typer.echo(f"fim da rodada em {duracao} s; situação geral: {banco.contagem()}")
