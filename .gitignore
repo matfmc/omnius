@@ -1,0 +1,31 @@
+# Segredos: o .env sai do 1Password pelo montar-env.ps1.
+.env
+*.env
+!.env.example
+
+# ── Dado pessoal ────────────────────────────────────────────────────────────────────
+#
+# O que o crawler baixa do SEI (páginas, documentos, planilhas) traz nome, CPF e
+# endereço. Commitar uma vez basta para ficar no histórico do git para sempre.
+dados/
+saidas/
+downloads/
+*.pdf
+*.html.gz
+
+# Sessão do navegador automatizado: cookies e estado de login do SEI.
+.auth/
+storage_state*.json
+
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+logs/
+*.log
+
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
