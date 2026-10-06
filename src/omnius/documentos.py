@@ -129,7 +129,8 @@ def _baixar(cliente: ClienteSEI, a: Arquivo, link: str, pasta: Path) -> None:
         elif "html" in tipo:
             html = r.content.decode(CODIFICACAO, errors="replace")
             a.tipo, a.arquivo = "html", f"{base}.html"
-            (pasta / a.arquivo).write_text(html, encoding="utf-8")
+            # Bytes originais: a página declara iso-8859-1 e abre certa no navegador.
+            (pasta / a.arquivo).write_bytes(r.content)
             if _casca(html):
                 a.status, texto = "casca", ""
             else:

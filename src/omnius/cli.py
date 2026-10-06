@@ -7,6 +7,7 @@
     omnius ocr                         OCR (Docker) dos PDFs que vieram só com imagem
     omnius gabarito                    valida os JSON do gabarito contra o esquema
     omnius comparar                    gabarito x GAIJUL, campo a campo (CSV em dados/comparacao/)
+    omnius conferencia                 página HTML para conferir o gabarito à mão
     omnius reprocessar                 relê as árvores guardadas, sem ir ao SEI
     omnius validar                     relatório de conferência em dados/relatorios/
 
@@ -28,6 +29,7 @@ import typer
 from . import amostra as amostra_mod
 from . import arvore as arvore_mod
 from . import comparar as comparar_mod
+from . import conferencia as conferencia_mod
 from . import documentos as documentos_mod
 from . import gaijul, relatorio
 from . import ocr as ocr_mod
@@ -373,6 +375,28 @@ def comparar_cmd() -> None:
     for campo, cont in por_campo.items():
         typer.echo(f"{campo:28}" + "".join(f"{cont.get(s, 0):>10}" for s in ordem))
     typer.echo(f"\ndetalhe: {arquivo}")
+
+
+@app.command()
+def conferencia() -> None:
+    """Gera dados/comparacao/conferencia.html para a conferência humana do gabarito."""
+    cfg = carregar()
+    banco = Banco(cfg.banco)
+    amostra = banco.amostra()
+    banco.fechar()
+    gaijul_amostra = {g["chave_ai"]: g for g in json.loads(
+        (cfg.dados / "amostra" / "gaijul.json").read_text(encoding="utf-8"))}
+    autos = conferencia_mod.montar(amostra, gaijul_amostra, cfg.dados / "gabarito",
+                                   cfg.dados / "documentos", arquivo_registro)
+    pasta = cfg.dados / "comparacao"
+    pasta.mkdir(parents=True, exist_ok=True)
+    arquivo = pasta / "conferencia.html"
+    arquivo.write_text(conferencia_mod.gerar_html(autos, f"{datetime.now():%d/%m/%Y %H:%M}"),
+                       encoding="utf-8")
+    com_gabarito = [a for a in autos if not a["sem_gabarito"]]
+    a_conferir = sum(1 for a in com_gabarito for l in a["linhas"]
+                     if l["situacao"] in ("diverge", "so_sei", "so_gaijul", "marcador", "extra"))
+    typer.echo(f"{len(com_gabarito)} autos com gabarito, {a_conferir} campos a conferir: {arquivo}")
 
 
 @app.command()

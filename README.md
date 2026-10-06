@@ -49,7 +49,13 @@ uv run omnius documentos    # baixa os documentos-chave e extrai o texto
 uv run omnius ocr           # OCR (Docker, ocrmypdf) dos PDFs só com imagem
 uv run omnius gabarito      # valida os JSON do gabarito (dados/gabarito/)
 uv run omnius comparar      # gabarito x GAIJUL, campo a campo
+uv run omnius conferencia   # página HTML para conferir o gabarito à mão
 ```
+
+A conferência fica em `dados/comparacao/conferencia.html`. Abre direto do disco
+ou pelo servidor local `conferencia` do `.claude/launch.json` (só em 127.0.0.1,
+porque os dados são do processo). As respostas ficam no navegador; o botão
+"Exportar respostas" gera o CSV.
 
 - **Dataset:** um registro por auto, com as colunas da `vw_auto_completo` do GAIJUL
   ([`src/omnius/esquema.py`](src/omnius/esquema.py)) e a evidência de cada campo.
