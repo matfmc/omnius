@@ -18,6 +18,9 @@ def test_situacoes():
     assert situacao("julgamento_1a", "DECISÃO RECORRIDA", "HOMOLOGADO") == "so_sei"
     assert situacao("julgamento_1a", "EM JULGAMENTO", None) == "marcador"
     assert situacao("embargo", None, None) == "vazio"
+    assert situacao("guarda", False, None) == "vazio"
+    assert situacao("guarda", False, True) == "diverge"
+    assert situacao("guarda", True, None) == "so_gaijul"
 
 
 def test_comparar_traz_evidencia():

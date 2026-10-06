@@ -48,6 +48,10 @@ def situacao(campo: str, gaijul, sei) -> str:
     if campo in ("julgamento_1a", "julgamento_2a") and gaijul in MARCADORES:
         return "marcador" if sei is None else "so_sei"
     g, s = normalizar(campo, gaijul), normalizar(campo, sei)
+    # Os booleanos do GAIJUL são NOT NULL com padrão false: false lá não afirma que
+    # não houve, só que ninguém marcou. Contra um SEI sem informação, não há nada.
+    if g is False and s is None:
+        return "vazio"
     if g is None and s is None:
         return "vazio"
     if g is None:

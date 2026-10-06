@@ -31,6 +31,13 @@ from omnius.sei import formatar_processo
     ("Auto de Infração K6V50CCO (19165515)", "auto_infracao"),
     ("Planilha Consolidação de Débito- abril/2026 (023208079)", "planilha_debito"),
     ("Ofício 334 (024247043)", None),
+    ("Despacho Saneador 146 (13181324)", "despacho_saneador"),
+    ("Requerimento Adesão a Solução Legal (021000001)", "adesao_conversao"),
+    ("Termo de Compromisso de conversão (021000002)", "adesao_conversao"),
+    ("Certidão de Quitação (021000003)", "quitacao_pagamento"),
+    ("Relatório de Pagamento - SISGRU (2016-2018) (3624565)", "quitacao_pagamento"),
+    ("Decisão Judicial - Transação Penal (1995285)", "sentenca_judicial"),
+    ("Sentença ação penal (021000004)", "sentenca_judicial"),
 ])
 def test_classificar(titulo, categoria):
     assert classificar(titulo) == categoria

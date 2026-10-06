@@ -16,6 +16,7 @@ class Config:
     sei_usuario: str
     sei_senha: str
     sei_unidade: str
+    sei_unidades_extra: list[str]
     gaijul_dsn: str
     dados: Path
     pausa: float
@@ -36,6 +37,8 @@ def carregar() -> Config:
         sei_usuario=os.getenv("SEI_USUARIO", ""),
         sei_senha=os.getenv("SEI_SENHA", ""),
         sei_unidade=os.getenv("SEI_UNIDADE") or "EJUNI",
+        sei_unidades_extra=[u.strip() for u in (os.getenv("SEI_UNIDADES_EXTRA") or "").split(",")
+                            if u.strip()],
         gaijul_dsn=os.getenv("GAIJUL_DATABASE_URL", ""),
         dados=Path(os.getenv("OMNIUS_DADOS") or RAIZ / "dados"),
         pausa=float(os.getenv("OMNIUS_PAUSA") or 0.2),

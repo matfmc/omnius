@@ -228,10 +228,10 @@ def documentos(
             t0 = time.monotonic()
             try:
                 try:
-                    arquivos = documentos_mod.baixar_processo(cliente, num, cfg.dados / "documentos" / num)
+                    arquivos = documentos_mod.baixar_processo(cliente, num, cfg.dados / "documentos" / num, cfg.sei_unidades_extra)
                 except SessaoExpirada:
                     cliente.login()
-                    arquivos = documentos_mod.baixar_processo(cliente, num, cfg.dados / "documentos" / num)
+                    arquivos = documentos_mod.baixar_processo(cliente, num, cfg.dados / "documentos" / num, cfg.sei_unidades_extra)
             except Exception as e:
                 registrar("documentos", numero=num, status="erro", erro=f"{type(e).__name__}: {e}")
                 typer.echo(f"[{i}/{len(alvos)}] {num} ERRO {type(e).__name__}: {e}")

@@ -44,6 +44,7 @@ class Arquivo:
     selecionado: bool
     motivo: str | None = None  # por que foi baixado
     status: str | None = None  # ok | casca | sem_texto | restrito | erro
+    unidade: str | None = None  # unidade do SEI que conseguiu abrir o documento
     tipo: str | None = None  # html | pdf | outro
     arquivo: str | None = None
     texto: str | None = None
@@ -113,54 +114,79 @@ def _casca(html: str) -> bool:
     return 'id="lnkInfraUnidade"' in html or 'id="frmProtocoloPesquisaRapida"' in html
 
 
-def baixar_processo(cliente: ClienteSEI, numero: str, pasta: Path) -> list[Arquivo]:
+def _baixar(cliente: ClienteSEI, a: Arquivo, link: str, pasta: Path) -> None:
+    """Baixa um documento, grava o original e o texto, e preenche o Arquivo."""
+    try:
+        r = cliente.baixar(link)
+        tipo = r.headers.get("content-type", "").lower()
+        base = f"{a.ordem:03d}-{a.sei or a.id_documento}"
+        if "pdf" in tipo:
+            a.tipo, a.arquivo = "pdf", f"{base}.pdf"
+            (pasta / a.arquivo).write_bytes(r.content)
+            texto, a.paginas, a.caracteres = texto_pdf(r.content)
+            a.status = ("ok" if a.caracteres >= MIN_CARACTERES_POR_PAGINA * a.paginas
+                        else "sem_texto")
+        elif "html" in tipo:
+            html = r.content.decode(CODIFICACAO, errors="replace")
+            a.tipo, a.arquivo = "html", f"{base}.html"
+            (pasta / a.arquivo).write_text(html, encoding="utf-8")
+            if _casca(html):
+                a.status, texto = "casca", ""
+            else:
+                texto = texto_html(html)
+                a.status = "ok"
+            a.caracteres = len(texto)
+        else:
+            a.tipo, a.status = "outro", "ok"
+            a.arquivo = f"{base}.bin"
+            (pasta / a.arquivo).write_bytes(r.content)
+            texto = ""
+        if texto:
+            a.texto = f"{base}.txt"
+            (pasta / a.texto).write_text(texto, encoding="utf-8")
+        a.erro = None
+    except Exception as e:  # um documento ruim não perde os outros
+        a.status, a.erro = "erro", f"{type(e).__name__}: {e}"
+
+
+def baixar_processo(cliente: ClienteSEI, numero: str, pasta: Path,
+                    unidades_extra: list[str] | None = None) -> list[Arquivo]:
+    """Baixa os documentos selecionados na unidade atual. Os que vierem restritos
+    são tentados nas `unidades_extra`, em ordem: o documento restrito só abre nas
+    unidades por onde o processo passou. No fim, volta à unidade de origem."""
     arv = cliente.abrir_processo(numero)
     if arv is None:
         raise LookupError("processo não encontrado na pesquisa")
     pasta.mkdir(parents=True, exist_ok=True)
     arquivos = selecionar(arv)
-    nos = {d.id: d for d in arv.documentos}
-    for a in arquivos:
-        if not a.selecionado:
-            continue
-        no = nos[a.id_documento]
-        if not no.acessivel:
-            a.status = "restrito"
-            continue
-        link = no.src
-        if not link:
-            a.status, a.erro = "erro", "documento sem link de conteúdo"
-            continue
-        try:
-            r = cliente.baixar(link)
-            tipo = r.headers.get("content-type", "").lower()
-            base = f"{a.ordem:03d}-{a.sei or a.id_documento}"
-            if "pdf" in tipo:
-                a.tipo, a.arquivo = "pdf", f"{base}.pdf"
-                (pasta / a.arquivo).write_bytes(r.content)
-                texto, a.paginas, a.caracteres = texto_pdf(r.content)
-                a.status = ("ok" if a.caracteres >= MIN_CARACTERES_POR_PAGINA * a.paginas
-                            else "sem_texto")
-            elif "html" in tipo:
-                html = r.content.decode(CODIFICACAO, errors="replace")
-                a.tipo, a.arquivo = "html", f"{base}.html"
-                (pasta / a.arquivo).write_text(html, encoding="utf-8")
-                if _casca(html):
-                    a.status, texto = "casca", ""
-                else:
-                    texto = texto_html(html)
-                    a.status = "ok"
-                a.caracteres = len(texto)
-            else:
-                a.tipo, a.status = "outro", "ok"
-                a.arquivo = f"{base}.bin"
-                (pasta / a.arquivo).write_bytes(r.content)
-                texto = ""
-            if texto:
-                a.texto = f"{base}.txt"
-                (pasta / a.texto).write_text(texto, encoding="utf-8")
-        except Exception as e:  # um documento ruim não perde os outros
-            a.status, a.erro = "erro", f"{type(e).__name__}: {e}"
+    origem = cliente.unidade_atual
+
+    def tentar(nos: dict, unidade: str) -> None:
+        for a in arquivos:
+            if not a.selecionado or a.status not in (None, "restrito"):
+                continue
+            no = nos.get(a.id_documento)
+            if no is None or not no.acessivel:
+                a.status = "restrito"
+                continue
+            if not no.src:
+                a.status, a.erro = "erro", "documento sem link de conteúdo"
+                continue
+            a.unidade = unidade
+            _baixar(cliente, a, no.src, pasta)
+
+    tentar({d.id: d for d in arv.documentos}, origem)
+    try:
+        for unidade in unidades_extra or []:
+            if not any(a.status == "restrito" for a in arquivos):
+                break
+            cliente.trocar_unidade(unidade)
+            outra = cliente.abrir_processo(numero)
+            if outra is not None:
+                tentar({d.id: d for d in outra.documentos}, unidade)
+    finally:
+        if cliente.unidade_atual != origem:
+            cliente.trocar_unidade(origem)
 
     indice = {"processo": numero, "protocolo_sei": arv.raiz.titulo,
               "documentos": [asdict(a) for a in arquivos]}

@@ -17,7 +17,11 @@ CATEGORIAS: list[tuple[str, re.Pattern[str]]] = [
         ("julgamento_2a", r"^(termo de |decisao de )?julgamento\s*-?\s*(em\s*)?2\s*[ao°]?\s*inst"),
         ("decisao_recurso", r"^decisao de recurso"),
         ("transito_em_julgado", r"transito em julgado"),
+        ("sentenca_judicial", r"sentenca|decisao judicial|decisao liminar"),
         ("decisao_outra", r"^decisao\b|^despacho decisorio"),
+        ("despacho_saneador", r"^despacho saneador"),
+        ("adesao_conversao", r"adesao|conversao (da |de )?multa|termo de compromisso"),
+        ("quitacao_pagamento", r"quitacao|comprovante de pagamento|relatorio de pagamento"),
         ("resumo", r"^resumo\b"),
         ("relatorio_circunstanciado", r"^relatorio circunstanciado"),
         ("parecer", r"^parecer\b"),
@@ -42,6 +46,7 @@ SELECIONADAS = DECISOES | {
     "minuta_ou_proposta", "transito_em_julgado", "decisao_outra", "resumo",
     "relatorio_circunstanciado", "parecer", "ata_julgamento", "publicacao_julgamento",
     "conciliacao", "auto_infracao", "planilha_debito", "embargo", "prescricao",
+    "sentenca_judicial", "despacho_saneador", "adesao_conversao", "quitacao_pagamento",
 }
 
 _NUMERO_SEI = re.compile(r"\s*\(?\d{6,}\)?\s*$")

@@ -61,9 +61,13 @@ CREATE TABLE IF NOT EXISTS arquivo (                -- documentos baixados (docu
     caracteres   INTEGER,
     erro         TEXT,
     baixado_em   TEXT NOT NULL,
+    unidade      TEXT,                              -- unidade do SEI que abriu o documento
     PRIMARY KEY (numero, ordem)
 );
 """
+
+# Colunas acrescentadas depois que o banco já existia: (tabela, coluna, tipo).
+MIGRACOES = [("arquivo", "unidade", "TEXT")]
 
 
 def _agora() -> str:
@@ -77,6 +81,10 @@ class Banco:
         self.con.execute("PRAGMA journal_mode=WAL")
         self.con.execute("PRAGMA foreign_keys=ON")
         self.con.executescript(ESQUEMA)
+        for tabela, coluna, tipo in MIGRACOES:
+            colunas = {linha[1] for linha in self.con.execute(f"PRAGMA table_info({tabela})")}
+            if coluna not in colunas:
+                self.con.execute(f"ALTER TABLE {tabela} ADD COLUMN {coluna} {tipo}")
 
     def fechar(self) -> None:
         self.con.close()
@@ -144,9 +152,12 @@ class Banco:
         with self.con:
             self.con.execute("DELETE FROM arquivo WHERE numero = ?", (numero,))
             self.con.executemany(
-                "INSERT INTO arquivo VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                """INSERT INTO arquivo (numero, ordem, id_documento, sei, titulo, categoria, motivo,
+                       status, tipo, arquivo, texto, paginas, caracteres, erro, baixado_em, unidade)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 [(numero, a.ordem, a.id_documento, a.sei, a.titulo, a.categoria, a.motivo,
-                  a.status, a.tipo, a.arquivo, a.texto, a.paginas, a.caracteres, a.erro, _agora())
+                  a.status, a.tipo, a.arquivo, a.texto, a.paginas, a.caracteres, a.erro, _agora(),
+                  a.unidade)
                  for a in arquivos if a.selecionado])
 
     def atualizar_arquivo(self, numero: str, ordem: int, **campos) -> None:
