@@ -73,6 +73,19 @@ def test_montar_junta_pastas_na_ordem():
     assert arv.paginas == [PRINCIPAL, PASTA1]
 
 
+def test_remontar_das_paginas_guardadas():
+    original = arvore.montar(PRINCIPAL, {1: PASTA1})
+    de_novo = arvore.remontar(original.paginas)
+    assert [d.id for d in de_novo.documentos] == [d.id for d in original.documentos]
+
+
+def test_processo_anexado_e_documento_movido_contam():
+    html = (RAIZ + no(1, "PROCESSO_ANEXADO", "401", "100", "99999.000002/2012-85", "svg/processo_anexado.svg")
+            + no(2, "DOCUMENTO_MOVIDO", "402", "100", "Anexo (000000402)", "svg/documento_movido.svg"))
+    arv = arvore.montar(html, {})
+    assert [(d.tipo, d.id) for d in arv.documentos] == [("PROCESSO_ANEXADO", "401"), ("DOCUMENTO_MOVIDO", "402")]
+
+
 def test_montar_sem_pastas():
     html = RAIZ + no(1, "DOCUMENTO", "301", "100", "Despacho 1 (000000301)")
     arv = arvore.montar(html, {})

@@ -15,8 +15,10 @@ import re
 from dataclasses import dataclass
 from html import unescape
 
-# Tipos de nó que são conteúdo do processo (o resto é PASTA, AGUARDE...).
-CONTEUDO = {"DOCUMENTO", "PROCESSO"}
+# Tipos de nó que são conteúdo do processo (o resto é PASTA, AGUARDE...). O
+# processo anexado é outro processo dentro deste, com documentos próprios; o
+# documento movido continua ocupando o lugar na árvore.
+CONTEUDO = {"DOCUMENTO", "DOCUMENTO_MOVIDO", "PROCESSO", "PROCESSO_ANEXADO"}
 
 _INICIO_NO = re.compile(r"\bNos\[(\d+)\]\s*=\s*new infraArvoreNo\(")
 _ARG = re.compile(r'\s*(?:"((?:[^"\\]|\\.)*)"|(null|true|false|-?\d+))\s*([,)])')
@@ -114,6 +116,17 @@ def pastas_carregadas(html: str) -> set[int]:
         for no in ler_nos(html)
         if no.tipo in CONTEUDO and no.pai and no.pai.startswith("PASTA")
     }
+
+
+def remontar(paginas: list[str]) -> Arvore:
+    """Árvore a partir das páginas guardadas em Arvore.paginas (a principal e as
+    pastas baixadas, em ordem numérica), sem voltar ao SEI."""
+    principal, *baixadas = paginas
+    carregadas = pastas_carregadas(principal)
+    numeros = sorted(p.numero for p in ler_pastas(principal) if p.numero not in carregadas)
+    if len(numeros) != len(baixadas):
+        raise ValueError(f"{len(baixadas)} pastas guardadas para {len(numeros)} esperadas")
+    return montar(principal, dict(zip(numeros, baixadas)))
 
 
 def montar(principal: str, paginas: dict[int, str]) -> Arvore:

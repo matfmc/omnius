@@ -73,17 +73,27 @@ class Banco:
 
     def gravar_arvore(self, numero: str, arv: Arvore, ms: int, requisicoes: int) -> None:
         with self.con:
-            self.con.execute("DELETE FROM documento WHERE numero = ?", (numero,))
             self.con.execute(
-                """UPDATE processo SET status='ok', protocolo_sei=?, id_procedimento=?, qtd_docs=?,
-                       esperados=?, requisicoes=?, ms=?, tentativas=tentativas+1, erro=NULL,
-                       coletado_em=? WHERE numero=?""",
-                (arv.raiz.titulo, arv.raiz.id, len(arv.documentos), arv.esperados,
-                 requisicoes, ms, _agora(), numero))
-            self.con.executemany(
-                "INSERT INTO documento VALUES (?,?,?,?,?,?,?,?)",
-                [(numero, i, d.id, d.tipo, d.pai, d.titulo, d.icone, classificar(d.titulo))
-                 for i, d in enumerate(arv.documentos)])
+                """UPDATE processo SET status='ok', requisicoes=?, ms=?, tentativas=tentativas+1,
+                       erro=NULL, coletado_em=? WHERE numero=?""",
+                (requisicoes, ms, _agora(), numero))
+            self._gravar_documentos(numero, arv)
+
+    def regravar_documentos(self, numero: str, arv: Arvore) -> None:
+        """Reprocessamento do HTML guardado: troca os documentos, sem mexer na coleta."""
+        with self.con:
+            self._gravar_documentos(numero, arv)
+
+    def _gravar_documentos(self, numero: str, arv: Arvore) -> None:
+        self.con.execute(
+            "UPDATE processo SET protocolo_sei=?, id_procedimento=?, qtd_docs=?, esperados=? "
+            "WHERE numero=?",
+            (arv.raiz.titulo, arv.raiz.id, len(arv.documentos), arv.esperados, numero))
+        self.con.execute("DELETE FROM documento WHERE numero = ?", (numero,))
+        self.con.executemany(
+            "INSERT INTO documento VALUES (?,?,?,?,?,?,?,?)",
+            [(numero, i, d.id, d.tipo, d.pai, d.titulo, d.icone, classificar(d.titulo))
+             for i, d in enumerate(arv.documentos)])
 
     def marcar(self, numero: str, status: str, *, ms: int | None = None,
                requisicoes: int | None = None, erro: str | None = None) -> None:

@@ -2,6 +2,7 @@
 
     omnius login                       testa o login e a troca para a unidade
     omnius arvore --limite 200         coleta as árvores dos processos pendentes
+    omnius reprocessar                 relê as árvores guardadas, sem ir ao SEI
     omnius validar                     relatório de conferência em dados/relatorios/
 
 Saída pensada para ser lida por quem supervisiona (e pelo Claude): uma linha por
@@ -18,6 +19,7 @@ from typing import Annotated, Optional
 
 import typer
 
+from . import arvore as arvore_mod
 from . import gaijul, relatorio
 from .config import Config, carregar
 from .estado import Banco
@@ -138,6 +140,29 @@ def arvore(
         registrar("fim", segundos=duracao, contagem=banco.contagem())
         typer.echo(f"fim da rodada em {duracao} s; situação geral: {banco.contagem()}")
         banco.fechar()
+
+
+@app.command()
+def reprocessar() -> None:
+    """Relê as árvores guardadas em dados/brutos/ (sem ir ao SEI), depois de mudar
+    a leitura ou a classificação."""
+    cfg = carregar()
+    banco = Banco(cfg.banco)
+    pasta = cfg.dados / "brutos" / "arvore"
+    feitos, falhas = 0, []
+    try:
+        for (num,) in banco.con.execute("SELECT numero FROM processo WHERE status = 'ok'").fetchall():
+            try:
+                with gzip.open(pasta / f"{num}.json.gz", "rt", encoding="utf-8") as f:
+                    banco.regravar_documentos(num, arvore_mod.remontar(json.load(f)["paginas"]))
+                feitos += 1
+            except Exception as e:
+                falhas.append(f"{num}: {type(e).__name__}: {e}")
+    finally:
+        banco.fechar()
+    typer.echo(f"reprocessados: {feitos}; falhas: {len(falhas)}")
+    for f in falhas[:20]:
+        typer.echo(f"  {f}")
 
 
 @app.command()
