@@ -2,6 +2,11 @@
 
     omnius login                       testa o login e a troca para a unidade
     omnius arvore --limite 200         coleta as árvores dos processos pendentes
+    omnius amostra                     sorteia a amostra fixa e exporta o GAIJUL dela
+    omnius documentos                  baixa os documentos-chave da amostra e extrai o texto
+    omnius ocr                         OCR (Docker) dos PDFs que vieram só com imagem
+    omnius gabarito                    valida os JSON do gabarito contra o esquema
+    omnius comparar                    gabarito x GAIJUL, campo a campo (CSV em dados/comparacao/)
     omnius reprocessar                 relê as árvores guardadas, sem ir ao SEI
     omnius validar                     relatório de conferência em dados/relatorios/
 
@@ -10,18 +15,24 @@ processo na tela e o mesmo evento em JSONL em logs/.
 """
 from __future__ import annotations
 
+import csv
 import gzip
 import json
+import re
 import time
 from datetime import datetime
-from pathlib import Path
 from typing import Annotated, Optional
 
 import typer
 
+from . import amostra as amostra_mod
 from . import arvore as arvore_mod
+from . import comparar as comparar_mod
+from . import documentos as documentos_mod
 from . import gaijul, relatorio
+from . import ocr as ocr_mod
 from .config import Config, carregar
+from . import esquema
 from .estado import Banco
 from .sei import ClienteSEI, ErroSEI, SessaoExpirada
 
@@ -71,6 +82,7 @@ def arvore(
     limite: Annotated[int, typer.Option(help="Máximo de processos nesta rodada (0 = todos).")] = 200,
     aleatorio: Annotated[bool, typer.Option(help="Sorteia os processos em vez da ordem numérica.")] = False,
     numero: Annotated[Optional[list[str]], typer.Option(help="Coleta só estes processos (repetível).")] = None,
+    amostra: Annotated[bool, typer.Option(help="Coleta os processos da amostra que ainda não têm árvore.")] = False,
     refazer: Annotated[Optional[list[str]], typer.Option(help="Status a coletar de novo: erro, nao_encontrado, ok.")] = None,
     pausa: Annotated[Optional[float], typer.Option(help="Segundos entre requisições (padrão: OMNIUS_PAUSA).")] = None,
     max_erros_seguidos: Annotated[int, typer.Option(help="Para a rodada após tantos erros seguidos.")] = 5,
@@ -82,6 +94,10 @@ def arvore(
 
     if numero:
         alvos = [n for n in ("".join(c for c in x if c.isdigit()) for x in numero) if n]
+        banco.importar(alvos)
+    elif amostra:
+        coletados = {n for (n,) in banco.con.execute("SELECT numero FROM processo WHERE status = 'ok'")}
+        alvos = list(dict.fromkeys(a["numero"] for a in banco.amostra() if a["numero"] not in coletados))
         banco.importar(alvos)
     else:
         novos = banco.importar(gaijul.processos(cfg.gaijul_dsn))
@@ -140,6 +156,223 @@ def arvore(
         registrar("fim", segundos=duracao, contagem=banco.contagem())
         typer.echo(f"fim da rodada em {duracao} s; situação geral: {banco.contagem()}")
         banco.fechar()
+
+
+@app.command("amostra")
+def criar_amostra(
+    refazer: Annotated[bool, typer.Option(help="Sorteia de novo, trocando a amostra gravada.")] = False,
+) -> None:
+    """Sorteia a amostra fixa de autos (estratificada) e exporta o GAIJUL desses autos."""
+    cfg = carregar()
+    banco = Banco(cfg.banco)
+    try:
+        linhas = banco.amostra()
+        if linhas and not refazer:
+            typer.echo(f"amostra já existe ({len(linhas)} autos); use --refazer para sortear de novo")
+        else:
+            linhas = amostra_mod.sortear(gaijul.autos(cfg.gaijul_dsn),
+                                         amostra_mod.info_arvores(banco.con))
+            banco.gravar_amostra(linhas)
+    finally:
+        banco.fechar()
+
+    pasta = cfg.dados / "amostra"
+    pasta.mkdir(parents=True, exist_ok=True)
+    with (pasta / "amostra.csv").open("w", encoding="utf-8-sig", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=["chave_ai", "auto_id", "numero", "estrato"], extrasaction="ignore")
+        w.writeheader()
+        w.writerows(linhas)
+    exportados = gaijul.exportar(cfg.gaijul_dsn, [l["chave_ai"] for l in linhas])
+    (pasta / "gaijul.json").write_text(json.dumps(exportados, ensure_ascii=False, indent=2), encoding="utf-8")
+    with (pasta / "gaijul.csv").open("w", encoding="utf-8-sig", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(exportados[0]))
+        w.writeheader()
+        w.writerows(exportados)
+
+    por_estrato: dict[str, int] = {}
+    for l in linhas:
+        por_estrato[l["estrato"]] = por_estrato.get(l["estrato"], 0) + 1
+    typer.echo(f"{len(linhas)} autos em {len({l['numero'] for l in linhas})} processos: {por_estrato}")
+    sem = [l["numero"] for l in linhas if not l.get("tem_arvore", True)]
+    if sem:
+        typer.echo(f"{len(sem)} processos sem árvore: rode `omnius arvore --amostra`")
+    typer.echo(f"arquivos em {pasta}")
+
+
+@app.command()
+def documentos(
+    numero: Annotated[Optional[list[str]], typer.Option(help="Só estes processos (repetível).")] = None,
+    refazer: Annotated[bool, typer.Option(help="Baixa de novo processos que já têm documentos.")] = False,
+    pausa: Annotated[Optional[float], typer.Option(help="Segundos entre requisições (padrão: OMNIUS_PAUSA).")] = None,
+) -> None:
+    """Baixa os documentos selecionados dos processos da amostra (ou dos --numero)."""
+    cfg = carregar()
+    banco = Banco(cfg.banco)
+    registrar = Registro(cfg)
+    if numero:
+        alvos = [n for n in ("".join(c for c in x if c.isdigit()) for x in numero) if n]
+    else:
+        alvos = list(dict.fromkeys(a["numero"] for a in banco.amostra()))
+        if not refazer:
+            feitos = {n for (n,) in banco.con.execute("SELECT DISTINCT numero FROM arquivo")}
+            alvos = [n for n in alvos if n not in feitos]
+    if not alvos:
+        typer.echo("nada a baixar")
+        banco.fechar()
+        return
+
+    cliente = ClienteSEI(cfg, pausa)
+    try:
+        cliente.login()
+        for i, num in enumerate(alvos, 1):
+            t0 = time.monotonic()
+            try:
+                try:
+                    arquivos = documentos_mod.baixar_processo(cliente, num, cfg.dados / "documentos" / num)
+                except SessaoExpirada:
+                    cliente.login()
+                    arquivos = documentos_mod.baixar_processo(cliente, num, cfg.dados / "documentos" / num)
+            except Exception as e:
+                registrar("documentos", numero=num, status="erro", erro=f"{type(e).__name__}: {e}")
+                typer.echo(f"[{i}/{len(alvos)}] {num} ERRO {type(e).__name__}: {e}")
+                continue
+            banco.gravar_arquivos(num, arquivos)
+            sel = [a for a in arquivos if a.selecionado]
+            situacao: dict[str, int] = {}
+            for a in sel:
+                situacao[a.status] = situacao.get(a.status, 0) + 1
+            ms = int((time.monotonic() - t0) * 1000)
+            registrar("documentos", numero=num, status="ok", arvore=len(arquivos),
+                      baixados=len(sel), situacao=situacao, ms=ms)
+            typer.echo(f"[{i}/{len(alvos)}] {num} {len(sel)} de {len(arquivos)} docs {situacao} {ms} ms")
+    finally:
+        cliente.fechar()
+        banco.fechar()
+
+
+@app.command()
+def ocr(
+    numero: Annotated[Optional[list[str]], typer.Option(help="Só estes processos (repetível).")] = None,
+) -> None:
+    """OCR (ocrmypdf em Docker) dos PDFs baixados que vieram só com imagem."""
+    cfg = carregar()
+    banco = Banco(cfg.banco)
+    registrar = Registro(cfg)
+    sql = "SELECT numero, ordem, arquivo, texto, titulo FROM arquivo WHERE status = 'sem_texto' AND tipo = 'pdf'"
+    pendentes = banco.con.execute(sql).fetchall()
+    if numero:
+        alvos = {"".join(c for c in x if c.isdigit()) for x in numero}
+        pendentes = [p for p in pendentes if p[0] in alvos]
+    try:
+        for i, (num, ordem, arquivo, texto, titulo) in enumerate(pendentes, 1):
+            pasta = cfg.dados / "documentos" / num
+            texto = texto or arquivo.removesuffix(".pdf") + ".txt"
+            t0 = time.monotonic()
+            try:
+                status, paginas, caracteres = ocr_mod.ocr_arquivo(pasta, arquivo, texto)
+            except Exception as e:
+                registrar("ocr", numero=num, ordem=ordem, status="erro", erro=str(e))
+                typer.echo(f"[{i}/{len(pendentes)}] {num} {titulo[:50]} ERRO {e}")
+                continue
+            banco.atualizar_arquivo(num, ordem, status=status, paginas=paginas,
+                                    caracteres=caracteres, texto=texto)
+            indice = pasta / "indice.json"
+            dados = json.loads(indice.read_text(encoding="utf-8"))
+            for d in dados["documentos"]:
+                if d["ordem"] == ordem:
+                    d.update(status=status, paginas=paginas, caracteres=caracteres, texto=texto)
+            indice.write_text(json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")
+            s = int(time.monotonic() - t0)
+            registrar("ocr", numero=num, ordem=ordem, status=status, paginas=paginas,
+                      caracteres=caracteres, segundos=s)
+            typer.echo(f"[{i}/{len(pendentes)}] {num} {titulo[:50]} {status} {paginas} pág {caracteres} car {s} s")
+    finally:
+        banco.fechar()
+
+
+def arquivo_registro(pasta, chave_ai: str):
+    """Nome do JSON de um auto: a chave_ai sem caracteres que o Windows recusa."""
+    return pasta / (re.sub(r"[^\w.-]", "_", chave_ai) + ".json")
+
+
+@app.command()
+def gabarito() -> None:
+    """Grava o esquema em dados/gabarito/esquema.json e valida os JSON do gabarito."""
+    cfg = carregar()
+    pasta = cfg.dados / "gabarito"
+    pasta.mkdir(parents=True, exist_ok=True)
+    (pasta / "esquema.json").write_text(
+        json.dumps(esquema.Registro.model_json_schema(), ensure_ascii=False, indent=2), encoding="utf-8")
+
+    banco = Banco(cfg.banco)
+    amostra = banco.amostra()
+    banco.fechar()
+    validos, faltando, invalidos = 0, [], []
+    preenchidos: dict[str, int] = {}
+    for a in amostra:
+        caminho = arquivo_registro(pasta, a["chave_ai"])
+        if not caminho.exists():
+            faltando.append(a["chave_ai"])
+            continue
+        try:
+            reg = esquema.Registro.model_validate_json(caminho.read_text(encoding="utf-8"))
+        except ValueError as e:
+            invalidos.append(f"{caminho.name}: {str(e)[:300]}")
+            continue
+        validos += 1
+        for campo, valor in reg.campos.model_dump().items():
+            if valor is not None:
+                preenchidos[campo] = preenchidos.get(campo, 0) + 1
+        sem_evidencia = set(k for k, v in reg.campos.model_dump().items() if v is not None) - {
+            e.campo for e in reg.evidencias}
+        if sem_evidencia:
+            invalidos.append(f"{caminho.name}: campos sem evidência {sorted(sem_evidencia)}")
+    typer.echo(f"válidos: {validos}; faltando: {len(faltando)}; com problema: {len(invalidos)}")
+    for p in invalidos:
+        typer.echo(f"  {p}")
+    typer.echo("preenchimento por campo: " + ", ".join(f"{k}={v}" for k, v in preenchidos.items()))
+
+
+@app.command("comparar")
+def comparar_cmd() -> None:
+    """Compara o gabarito da amostra com o GAIJUL exportado, campo a campo."""
+    cfg = carregar()
+    banco = Banco(cfg.banco)
+    estratos = {a["chave_ai"]: a["estrato"] for a in banco.amostra()}
+    banco.fechar()
+    gaijul_amostra = {g["chave_ai"]: g for g in json.loads(
+        (cfg.dados / "amostra" / "gaijul.json").read_text(encoding="utf-8"))}
+
+    linhas = []
+    for chave in estratos:
+        caminho = arquivo_registro(cfg.dados / "gabarito", chave)
+        if not caminho.exists():
+            continue
+        reg = esquema.Registro.model_validate_json(caminho.read_text(encoding="utf-8"))
+        for l in comparar_mod.comparar(reg, gaijul_amostra.get(chave, {})):
+            linhas.append({"estrato": estratos[chave], **l})
+    if not linhas:
+        typer.echo("nenhum registro do gabarito para comparar")
+        return
+
+    pasta = cfg.dados / "comparacao"
+    pasta.mkdir(parents=True, exist_ok=True)
+    arquivo = pasta / f"gabarito-x-gaijul-{datetime.now():%Y%m%d-%H%M}.csv"
+    with arquivo.open("w", encoding="utf-8-sig", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(linhas[0]))
+        w.writeheader()
+        w.writerows(linhas)
+
+    ordem = ["igual", "diverge", "so_sei", "so_gaijul", "marcador", "vazio"]
+    typer.echo(f"{len({l['chave_ai'] for l in linhas})} autos comparados\n")
+    typer.echo(f"{'campo':28}" + "".join(f"{s:>10}" for s in ordem))
+    por_campo: dict[str, dict[str, int]] = {}
+    for l in linhas:
+        por_campo.setdefault(l["campo"], {}).setdefault(l["situacao"], 0)
+        por_campo[l["campo"]][l["situacao"]] += 1
+    for campo, cont in por_campo.items():
+        typer.echo(f"{campo:28}" + "".join(f"{cont.get(s, 0):>10}" for s in ordem))
+    typer.echo(f"\ndetalhe: {arquivo}")
 
 
 @app.command()

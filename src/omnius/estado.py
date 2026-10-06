@@ -38,6 +38,31 @@ CREATE TABLE IF NOT EXISTS documento (
     PRIMARY KEY (numero, ordem)
 );
 CREATE INDEX IF NOT EXISTS ix_documento_categoria ON documento(categoria);
+CREATE TABLE IF NOT EXISTS amostra (
+    chave_ai TEXT PRIMARY KEY,                      -- chave do auto no GAIJUL
+    auto_id  INTEGER,
+    numero   TEXT NOT NULL,                         -- processo, só dígitos
+    estrato  TEXT NOT NULL,
+    ordem    INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS arquivo (                -- documentos baixados (documentos.py)
+    numero       TEXT NOT NULL,
+    ordem        INTEGER NOT NULL,
+    id_documento TEXT NOT NULL,
+    sei          TEXT,
+    titulo       TEXT NOT NULL,
+    categoria    TEXT,
+    motivo       TEXT,
+    status       TEXT,                              -- ok | casca | sem_texto | erro
+    tipo         TEXT,
+    arquivo      TEXT,
+    texto        TEXT,
+    paginas      INTEGER,
+    caracteres   INTEGER,
+    erro         TEXT,
+    baixado_em   TEXT NOT NULL,
+    PRIMARY KEY (numero, ordem)
+);
 """
 
 
@@ -102,6 +127,33 @@ class Banco:
                 """UPDATE processo SET status=?, ms=?, requisicoes=?, erro=?,
                        tentativas=tentativas+1, coletado_em=? WHERE numero=?""",
                 (status, ms, requisicoes, erro, _agora(), numero))
+
+    def gravar_amostra(self, linhas: list[dict]) -> None:
+        with self.con:
+            self.con.execute("DELETE FROM amostra")
+            self.con.executemany(
+                "INSERT INTO amostra VALUES (?,?,?,?,?)",
+                [(l["chave_ai"], l["auto_id"], l["numero"], l["estrato"], i)
+                 for i, l in enumerate(linhas)])
+
+    def amostra(self) -> list[dict]:
+        cur = self.con.execute("SELECT chave_ai, auto_id, numero, estrato FROM amostra ORDER BY ordem")
+        return [dict(zip(("chave_ai", "auto_id", "numero", "estrato"), l)) for l in cur]
+
+    def gravar_arquivos(self, numero: str, arquivos: list) -> None:
+        with self.con:
+            self.con.execute("DELETE FROM arquivo WHERE numero = ?", (numero,))
+            self.con.executemany(
+                "INSERT INTO arquivo VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                [(numero, a.ordem, a.id_documento, a.sei, a.titulo, a.categoria, a.motivo,
+                  a.status, a.tipo, a.arquivo, a.texto, a.paginas, a.caracteres, a.erro, _agora())
+                 for a in arquivos if a.selecionado])
+
+    def atualizar_arquivo(self, numero: str, ordem: int, **campos) -> None:
+        colunas = ", ".join(f"{c} = ?" for c in campos)
+        with self.con:
+            self.con.execute(f"UPDATE arquivo SET {colunas} WHERE numero = ? AND ordem = ?",
+                             (*campos.values(), numero, ordem))
 
     def contagem(self) -> dict[str, int]:
         return dict(self.con.execute(

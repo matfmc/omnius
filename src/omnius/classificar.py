@@ -18,6 +18,14 @@ CATEGORIAS: list[tuple[str, re.Pattern[str]]] = [
         ("decisao_recurso", r"^decisao de recurso"),
         ("transito_em_julgado", r"transito em julgado"),
         ("decisao_outra", r"^decisao\b|^despacho decisorio"),
+        ("resumo", r"^resumo\b"),
+        ("relatorio_circunstanciado", r"^relatorio circunstanciado"),
+        ("parecer", r"^parecer\b"),
+        ("ata_julgamento", r"^ata\b"),
+        ("publicacao_julgamento", r"(edital|intimacao|notificacao).*(julgamento|decisao)"),
+        ("conciliacao", r"conciliacao"),
+        ("auto_infracao", r"^auto de infracao"),
+        ("planilha_debito", r"planilha.*(debito|consolidacao)"),
         ("embargo", r"embarg"),
         ("prescricao", r"prescri"),
         ("digitalizacao", r"digitaliza|tramite fisico"),
@@ -26,6 +34,15 @@ CATEGORIAS: list[tuple[str, re.Pattern[str]]] = [
 
 # Categorias que contam como decisão de julgamento no relatório.
 DECISOES = {"julgamento_1a", "julgamento_2a", "decisao_recurso"}
+
+# Documentos que valem baixar para extrair os dados do auto: decisões e as peças
+# que as resumem (Resumo, minuta, relatório, parecer...). A digitalização entra
+# à parte, só quando o processo não tem peça digital útil.
+SELECIONADAS = DECISOES | {
+    "minuta_ou_proposta", "transito_em_julgado", "decisao_outra", "resumo",
+    "relatorio_circunstanciado", "parecer", "ata_julgamento", "publicacao_julgamento",
+    "conciliacao", "auto_infracao", "planilha_debito", "embargo", "prescricao",
+}
 
 _NUMERO_SEI = re.compile(r"\s*\(?\d{6,}\)?\s*$")
 _NUMERO_FINAL = re.compile(r"\s+\d+$")

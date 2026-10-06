@@ -39,6 +39,9 @@ class No:
     titulo: str
     icone: str | None
     src: str | None = None
+    # Falso quando a unidade atual não pode abrir o documento (acesso restrito): o
+    # SEI manda o link "about:blank", src vazio e o 12º argumento false.
+    acessivel: bool = True
 
 
 @dataclass
@@ -92,9 +95,11 @@ def ler_nos(html: str) -> list[No]:
     nos: dict[int, No] = {}
     for m in _INICIO_NO.finditer(html):
         a = _argumentos(html, m.end())
-        a += [None] * (8 - len(a))
+        a += [None] * (12 - len(a))
         indice = int(m.group(1))
-        nos[indice] = No(indice, a[0] or "", a[1] or "", a[2], a[5] or "", _icone(a[7]))
+        acessivel = a[3] != "about:blank" and a[11] != "false"
+        nos[indice] = No(indice, a[0] or "", a[1] or "", a[2], a[5] or "", _icone(a[7]),
+                         acessivel=acessivel)
     for m in _SRC.finditer(html):
         no = nos.get(int(m.group(1)))
         if no:

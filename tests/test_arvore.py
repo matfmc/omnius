@@ -98,5 +98,15 @@ def test_montar_recusa_pasta_faltando():
         arvore.montar(PRINCIPAL, {})
 
 
+def test_documento_restrito():
+    html = ('Nos[6] = new infraArvoreNo("DOCUMENTO","17","PASTA3","about:blank","ifrVisualizacao",'
+            '"Defesa (16850987)","Defesa","svg/documento_pdf.svg?11","x","x",true,false,null,null,"noVisitado","1");\n'
+            "Nos[6].src = '';\n")
+    (doc,) = arvore.ler_nos(html)
+    assert doc.acessivel is False and not doc.src
+    (aberto,) = arvore.ler_nos(no(0, "DOCUMENTO", "1", "PASTA1", "Ofício 1"))
+    assert aberto.acessivel is True
+
+
 def test_link_nao_vira_entidade():
     assert arvore.link("a.php?x=1&amp;para=2&not=3") == "a.php?x=1&para=2&not=3"

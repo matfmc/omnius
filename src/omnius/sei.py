@@ -152,7 +152,8 @@ class ClienteSEI:
             self.acao_pesquisa = form.attributes.get("action")
         unidade = pagina.css_first("#lnkInfraUnidade")
         if unidade is not None:
-            self.unidade_atual = (unidade.attributes.get("title") or unidade.text()).strip()
+            # O texto do link é a sigla; o title é a descrição (igual à sigla só às vezes).
+            self.unidade_atual = (unidade.text(strip=True) or unidade.attributes.get("title") or "").strip()
             m = re.search(r"'([^']+)'", unidade.attributes.get("onclick") or "")
             if m:
                 self.link_unidade = arvore.link(m[1])
@@ -181,6 +182,11 @@ class ClienteSEI:
             raise ErroSEI(f"a troca para {sigla} não pegou: unidade atual {self.unidade_atual}")
 
     # -- Processo --------------------------------------------------------------
+
+    def baixar(self, link: str) -> httpx.Response:
+        """Conteúdo de um documento (o `src` do nó da árvore)."""
+        resposta, _ = self._pedir(link)
+        return resposta
 
     def abrir_processo(self, numero: str) -> arvore.Arvore | None:
         """Árvore completa do processo, ou None se a pesquisa não o encontrou."""

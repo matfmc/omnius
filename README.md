@@ -40,6 +40,26 @@ uv run omnius reprocessar                   # relê as árvores guardadas, sem i
 uv run omnius validar                       # relatório em dados/relatorios/
 ```
 
+### Amostra, documentos e gabarito
+
+```powershell
+uv run omnius amostra       # sorteia 50 autos estratificados e exporta o GAIJUL deles
+uv run omnius arvore --amostra
+uv run omnius documentos    # baixa os documentos-chave e extrai o texto
+uv run omnius ocr           # OCR (Docker, ocrmypdf) dos PDFs só com imagem
+uv run omnius gabarito      # valida os JSON do gabarito (dados/gabarito/)
+uv run omnius comparar      # gabarito x GAIJUL, campo a campo
+```
+
+- **Dataset:** um registro por auto, com as colunas da `vw_auto_completo` do GAIJUL
+  ([`src/omnius/esquema.py`](src/omnius/esquema.py)) e a evidência de cada campo.
+  As regras de preenchimento estão em [`docs/gabarito.md`](docs/gabarito.md).
+- **Documentos baixados:** ficam em `dados/documentos/<processo>/`, com o original,
+  o `.txt` e um `indice.json` da árvore.
+- **Acesso restrito:** documento que a unidade não pode abrir fica com status
+  `restrito`.
+- **OCR:** precisa do Docker e da imagem `jbarlow83/ocrmypdf`.
+
 - A coleta retoma de onde parou: o estado fica em `dados/omnius.sqlite3`, e só os
   processos pendentes voltam ao SEI.
 - Se a sessão cair, o login é refeito sozinho.

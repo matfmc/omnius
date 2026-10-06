@@ -22,7 +22,15 @@ from omnius.sei import formatar_processo
     ("Digitalização de Processo A. I. N° 010111-A (0801021)", "digitalizacao"),
     ("Termo de Encerramento de Trâmite Físico 0281444", "digitalizacao"),
     ("Despacho Interlocutório 19259513", None),
-    ("Relatório Circunstanciado - 1ª Instância 20946026", None),
+    ("Relatório Circunstanciado - 1ª Instância 20946026", "relatorio_circunstanciado"),
+    ("Resumo 11243266", "resumo"),
+    ("Parecer Instrutório Recursal 6834600", "parecer"),
+    ("Ata 14/2016 - COLEGIADO DE AUTO DE INFRAÇÃO - CR9 (0275676)", "ata_julgamento"),
+    ("Intimação de Julgamento 1ª Instância via DOU", "publicacao_julgamento"),
+    ("Termo de Conciliação Ambiental 16679942", "conciliacao"),
+    ("Auto de Infração K6V50CCO (19165515)", "auto_infracao"),
+    ("Planilha Consolidação de Débito- abril/2026 (023208079)", "planilha_debito"),
+    ("Ofício 334 (024247043)", None),
 ])
 def test_classificar(titulo, categoria):
     assert classificar(titulo) == categoria
