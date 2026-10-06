@@ -6,18 +6,55 @@ em outros sistemas do ICMBio.
 
 ## Situação
 
-Projeto recém-iniciado. Stack, escopo da coleta e destino dos dados ainda a definir.
+Primeira etapa: para cada processo dos autos do GAIJUL, pesquisar no SEI e gravar
+a árvore de documentos, já com uma classificação preliminar pelo título (decisões
+de 1ª e 2ª instância, recurso, trânsito em julgado, embargo, digitalização). Depois
+vêm o download das decisões, o OCR das digitalizações e a extração dos campos.
+
+A coleta é por HTTP simples, sem navegador. O caminho pelas telas do SEI está em
+[`docs/reconhecimento-sei.md`](docs/reconhecimento-sei.md).
 
 ## Ambiente local
 
-As variáveis ficam no `.env`, fora do git, gerado a partir do 1Password (item
-`omnius`, cofre `Desenvolvimento`, seção `dev`):
+Requer Python 3.12+ e [uv](https://docs.astral.sh/uv/). As variáveis ficam no
+`.env`, fora do git, gerado a partir do 1Password (item `omnius`, cofre
+`Desenvolvimento`, seção `dev`):
 
 ```powershell
 montar-env.ps1
+uv sync
 ```
 
-O `.env.example` lista as variáveis esperadas, sem valores.
+O `.env.example` lista as variáveis esperadas, sem valores. O login do SEI
+(`SEI_USUARIO`, `SEI_SENHA`) é de quem supervisiona a coleta; a lista de processos
+sai do Postgres local do GAIJUL (`GAIJUL_DATABASE_URL`, só leitura).
+
+## Uso
+
+```powershell
+uv run omnius login                         # testa o login e a troca para a EJUNI
+uv run omnius arvore --limite 200 --aleatorio
+uv run omnius arvore --numero 02127.003124/2024-21
+uv run omnius arvore --refazer erro         # tenta de novo os que deram erro
+uv run omnius validar                       # relatório em dados/relatorios/
+```
+
+- A coleta retoma de onde parou: o estado fica em `dados/omnius.sqlite3`, e só os
+  processos pendentes voltam ao SEI.
+- Se a sessão cair, o login é refeito sozinho.
+- Uma rodada para depois de 5 erros seguidos (`--max-erros-seguidos`).
+- Entre requisições há uma pausa de 0,2 s (`OMNIUS_PAUSA`).
+- Cada processo vira uma linha na tela e um evento em `logs/omnius-AAAA-MM-DD.jsonl`.
+- O HTML bruto da árvore fica em `dados/brutos/arvore/<processo>.json.gz`, para
+  reprocessar sem voltar ao SEI.
+
+## Testes
+
+```powershell
+uv run pytest
+```
+
+Os testes usam páginas sintéticas no formato do SEI, com dados fictícios.
 
 ## Dados
 

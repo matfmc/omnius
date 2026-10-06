@@ -1,0 +1,52 @@
+"""Classificação preliminar dos documentos pelo título da árvore.
+
+Os padrões saíram da amostra do reconhecimento e vão sendo afinados com o
+relatório do `omnius validar`. A ordem importa: vale a primeira categoria que
+casar (minuta e proposta vêm antes para não passarem por decisão).
+"""
+from __future__ import annotations
+
+import re
+import unicodedata
+
+CATEGORIAS: list[tuple[str, re.Pattern[str]]] = [
+    (nome, re.compile(padrao))
+    for nome, padrao in [
+        ("minuta_ou_proposta", r"^(minuta|proposta)\b"),
+        ("julgamento_1a", r"^(termo de |decisao de )?julgamento\s*-?\s*(em\s*)?1\s*[ao°]?\s*inst"),
+        ("julgamento_2a", r"^(termo de |decisao de )?julgamento\s*-?\s*(em\s*)?2\s*[ao°]?\s*inst"),
+        ("decisao_recurso", r"^decisao de recurso"),
+        ("transito_em_julgado", r"transito em julgado"),
+        ("decisao_outra", r"^decisao\b|^despacho decisorio"),
+        ("embargo", r"embarg"),
+        ("prescricao", r"prescri"),
+        ("digitalizacao", r"digitaliza|tramite fisico"),
+    ]
+]
+
+# Categorias que contam como decisão de julgamento no relatório.
+DECISOES = {"julgamento_1a", "julgamento_2a", "decisao_recurso"}
+
+_NUMERO_SEI = re.compile(r"\s*\(?\d{6,}\)?\s*$")
+_NUMERO_FINAL = re.compile(r"\s+\d+$")
+
+
+def normalizar(titulo: str) -> str:
+    """Minúsculas, sem acento e com travessão virando hífen: "1ª" vira "1a"."""
+    s = unicodedata.normalize("NFKD", titulo)
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    return re.sub(r"\s+", " ", s.lower().replace("–", "-").replace("—", "-")).strip()
+
+
+def classificar(titulo: str) -> str | None:
+    t = normalizar(titulo)
+    for nome, padrao in CATEGORIAS:
+        if padrao.search(t):
+            return nome
+    return None
+
+
+def sem_numero(titulo: str) -> str:
+    """Título sem o número SEI e o número do documento, para agrupar:
+    "Julgamento - 1ª Instância 439 (021499055)" -> "Julgamento - 1ª Instância"."""
+    return _NUMERO_FINAL.sub("", _NUMERO_SEI.sub("", titulo)).strip()

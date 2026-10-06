@@ -1,0 +1,26 @@
+[project]
+name = "omnius"
+version = "0.1.0"
+description = "Crawler e scraper do SEI do ICMBio para completar os autos do GAIJUL"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.28",
+    "psycopg[binary]>=3.2",
+    "python-dotenv>=1.0",
+    "selectolax>=1.0",
+    "typer>=0.15",
+]
+
+[project.scripts]
+omnius = "omnius.cli:app"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

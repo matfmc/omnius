@@ -1,0 +1,42 @@
+"""Configuração lida do .env, que o montar-env.ps1 gera a partir do 1Password."""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+RAIZ = Path(__file__).resolve().parents[2]
+
+
+@dataclass(frozen=True)
+class Config:
+    sei_url: str
+    sei_usuario: str
+    sei_senha: str
+    sei_unidade: str
+    gaijul_dsn: str
+    dados: Path
+    pausa: float
+
+    @property
+    def banco(self) -> Path:
+        return self.dados / "omnius.sqlite3"
+
+    @property
+    def logs(self) -> Path:
+        return RAIZ / "logs"
+
+
+def carregar() -> Config:
+    load_dotenv(RAIZ / ".env")
+    return Config(
+        sei_url=(os.getenv("SEI_URL") or "https://sei.icmbio.gov.br").rstrip("/"),
+        sei_usuario=os.getenv("SEI_USUARIO", ""),
+        sei_senha=os.getenv("SEI_SENHA", ""),
+        sei_unidade=os.getenv("SEI_UNIDADE") or "EJUNI",
+        gaijul_dsn=os.getenv("GAIJUL_DATABASE_URL", ""),
+        dados=Path(os.getenv("OMNIUS_DADOS") or RAIZ / "dados"),
+        pausa=float(os.getenv("OMNIUS_PAUSA") or 0.2),
+    )
