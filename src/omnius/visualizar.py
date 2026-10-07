@@ -445,7 +445,8 @@ td.cel{cursor:help}
 /* trilho de etapas na célula do auto */
 .trilho{display:flex;gap:3px;margin-top:4px}
 .trilho i{display:block;width:22px;height:5px;border-radius:3px}
-.carregando td{opacity:.5}
+#tabela tr.l td{height:44px;overflow:hidden}
+#tabela td.esp{padding:0;border:0;background:transparent}
 #dica{position:fixed;z-index:10;max-width:470px;background:var(--dica);color:var(--dica-t);border-radius:8px;padding:10px 12px;font-size:12px;box-shadow:0 6px 24px rgba(0,0,0,.25);display:none;pointer-events:none}
 #dica.fixa{pointer-events:auto;user-select:text}
 #dica h4{margin:0 0 6px;font-size:12px}
@@ -494,7 +495,6 @@ footer{padding:6px 16px;font-size:12px;color:var(--suave);display:flex;gap:10px;
 </header>
 <div id="caixa"><table id="tabela"><thead></thead><tbody></tbody></table></div>
 <footer>
-  <button id="ant">◀</button><span id="pag"></span><button id="prox">▶</button>
   <span id="resumo"></span>
   <span>· passe o mouse para ver a origem; clique para fixar a janela (Esc fecha)</span>
 </footer>
@@ -502,7 +502,6 @@ footer{padding:6px 16px;font-size:12px;color:var(--suave);display:flex;gap:10px;
 <script src="indice.js"></script>
 <script>
 const D = window.OMNIUS, C = D.colunas, L = D.linhas, NC = C.length;
-const POR_PAGINA = 100;
 const ICONE = {a:'✔', m:'●', b:'▲', c:'✖'};
 const NIVEL = {a:'confiança alta', m:'confiança média', b:'confiança baixa / deduzido', c:'conflito entre fontes'};
 const ENC = {i:'igual', d:'diverge', s:'só coletado', g:'só GAIJUL', t:'texto diferente', k:'marcador do GAIJUL', n:'não coletado ainda'};
@@ -522,7 +521,7 @@ const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } 
 const grupos = [...new Set(C.map(c => c.grupo))];
 let visiveis = new Set(ler('omnius-painel-grupos', grupos).filter(g => grupos.includes(g)));
 let comparar = ler('omnius-painel-comparar', true);
-let pagina = 0, filtradas = L, fixada = false, filtroEtapa = null, filtroEnc = null;
+let filtradas = L, fixada = false, filtroEtapa = null, filtroEnc = null;
 const iCol = id => C.findIndex(c => c.id === id);
 const iJ1 = iCol('j1.resultado'), iJ2 = iCol('j2.resultado');
 const nivel = (l, i) => l[4][2 * i], enc = (l, i) => l[4][2 * i + 1];
@@ -639,47 +638,77 @@ function filtrar() {
     if (filtroEnc && enc(l, filtroEnc[0]) !== filtroEnc[1]) return false;
     return true;
   });
-  pagina = 0; desenharChips(); desenhar();
+  document.getElementById('caixa').scrollTop = 0; desenharChips(); desenhar();
 }
 
-let geracao = 0;
-async function desenhar() {
-  const minha = ++geracao;
-  const cols = C.map((c, i) => [c, i]).filter(([c]) => visiveis.has(c.grupo));
+// Uma página só, com rolagem virtual: só as linhas visíveis (e uma folga) viram
+// HTML; espaçadores em cima e embaixo dão a altura total da tabela.
+const ALT = 44, FOLGA = 20;
+let geracao = 0, colsAtuais = [];
+function desenhar() {
+  colsAtuais = C.map((c, i) => [c, i]).filter(([c]) => visiveis.has(c.grupo));
   const porGrupo = [];
-  cols.forEach(([c]) => { const u = porGrupo[porGrupo.length - 1]; u && u[0] === c.grupo ? u[1]++ : porGrupo.push([c.grupo, 1]); });
+  colsAtuais.forEach(([c]) => { const u = porGrupo[porGrupo.length - 1]; u && u[0] === c.grupo ? u[1]++ : porGrupo.push([c.grupo, 1]); });
   document.querySelector('#tabela thead').innerHTML =
     `<tr><th class="fixa"></th>${porGrupo.map(([g, n]) => `<th colspan="${n}">${esc(g)}</th>`).join('')}</tr>` +
-    `<tr><th class="fixa">Auto</th>${cols.map(([c]) => `<th title="${esc(c.campo)}">${esc(c.rotulo)}</th>`).join('')}</tr>`;
-  const ini = pagina * POR_PAGINA, linhas = filtradas.slice(ini, ini + POR_PAGINA);
-  const total = Math.max(1, Math.ceil(filtradas.length / POR_PAGINA));
-  document.getElementById('pag').textContent = `página ${pagina + 1} de ${total}`;
-  document.getElementById('ant').disabled = pagina === 0;
-  document.getElementById('prox').disabled = pagina >= total - 1;
+    `<tr><th class="fixa">Auto</th>${colsAtuais.map(([c]) => `<th title="${esc(c.campo)}">${esc(c.rotulo)}</th>`).join('')}</tr>`;
   document.getElementById('resumo').textContent = `${fmt(filtradas.length)} de ${fmt(L.length)} autos`;
-  document.querySelector('#tabela tbody').classList.add('carregando');
-  await Promise.all([...new Set(linhas.map(l => Math.floor(posicao.get(l) / D.por_parte)))].map(k => parte(k).catch(() => {})));
-  if (minha !== geracao) return;
-  document.querySelector('#tabela tbody').classList.remove('carregando');
-  document.querySelector('#tabela tbody').innerHTML = linhas.map((l, k) => {
-    const det = detalhe(l) || {c: {}};
-    const tds = cols.map(([c, i]) => {
-      const n = nivel(l, i), e = enc(l, i), v = det.c[i];
-      const icone = n !== '_' ? `<span class="i i-${n}">${ICONE[n]}</span>` : '';
-      if (!comparar) {
-        if (n === '_') return '<td></td>';
-        return `<td class="cel n-${n}" data-l="${ini + k}" data-i="${i}">${icone}<span class="v">${esc(v ? v[0] : '')}</span></td>`;
-      }
-      if (n === '_' && e === '_') return '<td></td>';
-      let corpo;
-      if (e === 'g' || e === 'n' || e === 'k') corpo = `<span class="v so">${esc(v ? v[3] : '')}</span>`;
-      else corpo = `<span class="v">${esc(v ? v[0] : '')}</span>` + (e === 'd' ? `<span class="gj">${esc(v ? v[3] : '')}</span>` : '');
-      return `<td class="cel e-${e}" data-l="${ini + k}" data-i="${i}">${icone}${corpo}</td>`;
-    }).join('');
-    const trilho = l[3].split('').map(s => `<i class="s-${s}"></i>`).join('');
-    return `<tr><td class="fixa cel" data-l="${ini + k}" data-i="-1"><span class="chave">${esc(l[0])}</span><span class="trilho">${trilho}</span></td>${tds}</tr>`;
-  }).join('');
+  renderizar();
 }
+
+function linhaHTML(l, idx) {
+  const det = detalhe(l);
+  const tds = colsAtuais.map(([c, i]) => {
+    const n = nivel(l, i), e = enc(l, i), v = det ? det.c[i] : null;
+    const icone = n !== '_' ? `<span class="i i-${n}">${ICONE[n]}</span>` : '';
+    const txt = k => det ? esc(v ? v[k] : '') : '…';
+    if (!comparar) {
+      if (n === '_') return '<td></td>';
+      return `<td class="cel n-${n}" data-l="${idx}" data-i="${i}">${icone}<span class="v">${txt(0)}</span></td>`;
+    }
+    if (n === '_' && e === '_') return '<td></td>';
+    let corpo;
+    if (e === 'g' || e === 'n' || e === 'k') corpo = `<span class="v so">${txt(3)}</span>`;
+    else corpo = `<span class="v">${txt(0)}</span>` + (e === 'd' ? `<span class="gj">${txt(3)}</span>` : '');
+    return `<td class="cel e-${e}" data-l="${idx}" data-i="${i}">${icone}${corpo}</td>`;
+  }).join('');
+  const trilho = l[3].split('').map(s => `<i class="s-${s}"></i>`).join('');
+  return `<tr class="l"><td class="fixa cel" data-l="${idx}" data-i="-1"><span class="chave">${esc(l[0])}</span><span class="trilho">${trilho}</span></td>${tds}</tr>`;
+}
+
+function janela() {
+  const caixa = document.getElementById('caixa');
+  const ini = Math.max(0, Math.floor(caixa.scrollTop / ALT) - FOLGA);
+  const fim = Math.min(filtradas.length, ini + Math.ceil(caixa.clientHeight / ALT) + 2 * FOLGA);
+  return [ini, fim];
+}
+
+function pintar(ini, fim) {
+  const n = colsAtuais.length + 1;
+  document.querySelector('#tabela tbody').innerHTML =
+    `<tr style="height:${ini * ALT}px"><td colspan="${n}" class="esp"></td></tr>` +
+    filtradas.slice(ini, fim).map((l, k) => linhaHTML(l, ini + k)).join('') +
+    `<tr style="height:${(filtradas.length - fim) * ALT}px"><td colspan="${n}" class="esp"></td></tr>`;
+}
+
+async function renderizar() {
+  const minha = ++geracao;
+  const [ini, fim] = janela();
+  pintar(ini, fim);
+  const faltam = [...new Set(filtradas.slice(ini, fim).map(l => Math.floor(posicao.get(l) / D.por_parte)))]
+    .filter(k => !partes[k]);
+  if (!faltam.length) return;
+  await Promise.all(faltam.map(k => parte(k).catch(() => {})));
+  if (minha === geracao) pintar(ini, fim);
+}
+
+let pedido = 0;
+document.getElementById('caixa').addEventListener('scroll', () => {
+  if (fixada) soltar();
+  cancelAnimationFrame(pedido);
+  pedido = requestAnimationFrame(renderizar);
+});
+window.addEventListener('resize', () => { cancelAnimationFrame(pedido); pedido = requestAnimationFrame(renderizar); });
 
 function conteudoDica(td) {
   const l = filtradas[+td.dataset.l], det = detalhe(l) || {c: {}, obs: [], and: []}, i = +td.dataset.i;
@@ -740,8 +769,6 @@ document.getElementById('verEncontros').onclick = () => {
   if (!caixa.classList.contains('aberto') && !caixa.innerHTML) desenharEncontros();
   caixa.classList.toggle('aberto');
 };
-document.getElementById('ant').onclick = () => { pagina--; desenhar(); document.getElementById('caixa').scrollTop = 0; };
-document.getElementById('prox').onclick = () => { pagina++; desenhar(); document.getElementById('caixa').scrollTop = 0; };
 desenharFunil(); desenharLegenda(); desenharGrupos(); filtrar();
 </script>
 </body>
