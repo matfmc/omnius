@@ -106,7 +106,10 @@ def montar(pasta: Path, orcamento: int = ORCAMENTO) -> Pacote:
         bruto = (pasta / d["texto"]).read_text(encoding="utf-8")
         corpo, cortada = paginas_relevantes(limpar(bruto))
         if len(corpo) > LIMITE_PECA:
-            corpo, cortada = corpo[:LIMITE_PECA] + "\n[... peça cortada ...]", True
+            # Começo (cabeçalho, interessado, auto) e fim (dispositivo e assinaturas);
+            # o que sai é o meio, a fundamentação.
+            inicio, fim = LIMITE_PECA * 2 // 5, LIMITE_PECA * 3 // 5
+            corpo, cortada = corpo[:inicio] + "\n[... trecho do meio cortado ...]\n" + corpo[-fim:], True
         bloco = (f"\n=== DOCUMENTO SEI {d.get('sei') or '?'} · {d['titulo']}"
                  f" · categoria {d.get('categoria') or '-'} ===\n{corpo}\n")
         if len(texto) + len(bloco) > orcamento:

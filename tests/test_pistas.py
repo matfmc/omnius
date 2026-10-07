@@ -21,6 +21,18 @@ def test_paginas_relevantes():
     assert "=== página 5 ===" not in texto
 
 
+def test_corte_de_peca_longa_mantem_comeco_e_fim(tmp_path):
+    import json as _json
+    longo = "INTERESSADO: FULANO\n" + "fundamentação\n" * 3000 + "DECIDO pela homologação\nassinado em 01/02/2020"
+    (tmp_path / "000-1.txt").write_text(longo, encoding="utf-8")
+    (tmp_path / "indice.json").write_text(_json.dumps({"processo": "1", "documentos": [
+        {"ordem": 0, "sei": "1", "titulo": "Julgamento - 1ª Instância 1", "categoria": "julgamento_1a",
+         "status": "ok", "texto": "000-1.txt"}]}), encoding="utf-8")
+    p = pacote.montar(tmp_path)
+    assert "INTERESSADO: FULANO" in p.texto and "DECIDO pela homologação" in p.texto
+    assert "trecho do meio cortado" in p.texto
+
+
 def test_termos_e_ordem_da_arvore():
     arvore = [{"titulo": "Termo de Embargo S46YPORR (19165517)", "sei": "19165517"},
               {"titulo": "Termo de Embargo Nº IGIGIYOI (6909300)", "sei": "6909300"},
