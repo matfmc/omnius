@@ -382,39 +382,65 @@ def documentos(
 @app.command()
 def ocr(
     numero: Annotated[Optional[list[str]], typer.Option(help="Só estes processos (repetível).")] = None,
+    paralelo: Annotated[int, typer.Option(help="Contêineres de OCR ao mesmo tempo.")] = 1,
+    limite: Annotated[int, typer.Option(help="No máximo quantos PDFs nesta rodada (0 = todos).")] = 0,
 ) -> None:
-    """OCR (ocrmypdf em Docker) dos PDFs baixados que vieram só com imagem."""
+    """OCR (ocrmypdf em Docker) dos PDFs baixados que vieram só com imagem. As peças que
+    decidem (decisões, Resumo, auto, relatórios) vão primeiro. PDF que continua sem texto
+    depois do OCR fica 'ocr_vazio', para não voltar à fila."""
     cfg = carregar()
     banco = Banco(cfg.banco)
     registrar = Registro(cfg)
-    sql = "SELECT numero, ordem, arquivo, texto, titulo FROM arquivo WHERE status = 'sem_texto' AND tipo = 'pdf'"
+    sql = "SELECT numero, ordem, arquivo, texto, titulo, categoria FROM arquivo WHERE status = 'sem_texto' AND tipo = 'pdf'"
     pendentes = banco.con.execute(sql).fetchall()
     if numero:
         alvos = {"".join(c for c in x if c.isdigit()) for x in numero}
         pendentes = [p for p in pendentes if p[0] in alvos]
+    primeiro = classificar_mod.DECISOES | {"decisao_outra", "resumo", "auto_infracao", "relatorio_circunstanciado"}
+    pendentes.sort(key=lambda p: (p[5] not in primeiro, p[0]))
+    if limite:
+        pendentes = pendentes[:limite]
+
+    def um(p):
+        num, ordem, arquivo, texto, titulo, _ = p
+        texto = texto or arquivo.removesuffix(".pdf") + ".txt"
+        t0 = time.monotonic()
+        try:
+            return p, texto, ocr_mod.ocr_arquivo(cfg.dados / "documentos" / num, arquivo, texto), None, \
+                int(time.monotonic() - t0)
+        except Exception as e:
+            return p, texto, None, str(e), int(time.monotonic() - t0)
+
+    typer.echo(f"{len(pendentes)} PDFs sem texto, {paralelo} OCR em paralelo")
+    inicio = ultimo = time.monotonic()
+    feitos = {"ok_ocr": 0, "ocr_vazio": 0, "erro": 0}
     try:
-        for i, (num, ordem, arquivo, texto, titulo) in enumerate(pendentes, 1):
-            pasta = cfg.dados / "documentos" / num
-            texto = texto or arquivo.removesuffix(".pdf") + ".txt"
-            t0 = time.monotonic()
-            try:
-                status, paginas, caracteres = ocr_mod.ocr_arquivo(pasta, arquivo, texto)
-            except Exception as e:
-                registrar("ocr", numero=num, ordem=ordem, status="erro", erro=str(e))
-                typer.echo(f"[{i}/{len(pendentes)}] {num} {titulo[:50]} ERRO {e}")
-                continue
-            banco.atualizar_arquivo(num, ordem, status=status, paginas=paginas,
-                                    caracteres=caracteres, texto=texto)
-            indice = pasta / "indice.json"
-            dados = json.loads(indice.read_text(encoding="utf-8"))
-            for d in dados["documentos"]:
-                if d["ordem"] == ordem:
-                    d.update(status=status, paginas=paginas, caracteres=caracteres, texto=texto)
-            indice.write_text(json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")
-            s = int(time.monotonic() - t0)
-            registrar("ocr", numero=num, ordem=ordem, status=status, paginas=paginas,
-                      caracteres=caracteres, segundos=s)
-            typer.echo(f"[{i}/{len(pendentes)}] {num} {titulo[:50]} {status} {paginas} pág {caracteres} car {s} s")
+        with ThreadPoolExecutor(max_workers=paralelo) as ex:
+            for i, fut in enumerate(as_completed([ex.submit(um, p) for p in pendentes]), 1):
+                (num, ordem, arquivo, _, titulo, _), texto, res, erro, s = fut.result()
+                if erro:
+                    feitos["erro"] += 1
+                    registrar("ocr", numero=num, ordem=ordem, status="erro", erro=erro)
+                    continue
+                status, paginas, caracteres = res
+                status = "ok_ocr" if status == "ok_ocr" else "ocr_vazio"
+                feitos[status] += 1
+                banco.atualizar_arquivo(num, ordem, status=status, paginas=paginas,
+                                        caracteres=caracteres, texto=texto)
+                indice = cfg.dados / "documentos" / num / "indice.json"
+                dados = json.loads(indice.read_text(encoding="utf-8"))
+                for d in dados["documentos"]:
+                    if d["ordem"] == ordem:
+                        d.update(status=status, paginas=paginas, caracteres=caracteres, texto=texto)
+                indice.write_text(json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")
+                registrar("ocr", numero=num, ordem=ordem, status=status, paginas=paginas,
+                          caracteres=caracteres, segundos=s)
+                if i == len(pendentes) or time.monotonic() - ultimo >= 20:
+                    taxa = i / (time.monotonic() - inicio)
+                    falta = (len(pendentes) - i) / taxa if taxa else 0
+                    typer.echo(f"── OCR {i:,}/{len(pendentes):,} · {taxa:.2f} PDF/s · {feitos} · "
+                               f"faltam ~{_duracao(falta)} ──".replace(",", "."))
+                    ultimo = time.monotonic()
     finally:
         banco.fechar()
 
