@@ -238,6 +238,27 @@ def celula(col: dict, achados: dict[str, tuple], chave_ai: str) -> list | None:
 
 # --- andamento da coleta -------------------------------------------------------
 
+PECAS_MOTIVO = {"julgamento_1a", "julgamento_2a", "decisao_recurso", "decisao_outra", "resumo", "prescricao",
+                "auto_infracao", "relatorio_circunstanciado", "parecer", "digitalizacao"}
+
+
+def _tipo_fonte(detalhes: list) -> str:
+    """De que tipo de peça veio o valor exibido (para a taxa de concordância da regra)."""
+    from .classificar import classificar
+    for fonte, valor, sei, titulo, trecho, conf, ded in detalhes:
+        if valor == "—":
+            continue
+        if ded:
+            return "deduzido de outro campo"
+        if titulo == "Resumo":
+            return "Resumo processual"
+        if titulo == "texto":
+            return "texto das peças"
+        cat = classificar(titulo or "") if titulo else None
+        return (cat or "título da árvore").replace("_", " ")
+    return "?"
+
+
 def andamento(banco: Path, dados: Path) -> dict[str, dict]:
     """Por processo: árvore, documentos, processamento. Só lê o estado local."""
     con = sqlite3.connect(f"file:{banco}?mode=ro", uri=True)
@@ -250,6 +271,15 @@ def andamento(banco: Path, dados: Path) -> dict[str, dict]:
         docs: dict[str, dict] = {}
         for n, s, q in con.execute("SELECT numero, status, count(*) FROM arquivo GROUP BY 1, 2"):
             docs.setdefault(n, {})[s or "?"] = q
+        # Peças que costumam trazer julgamento e autoria, com o status do download/OCR.
+        pecas: dict[str, list] = {}
+        cats = sorted(PECAS_MOTIVO)
+        for n, sei, titulo, cat, st in con.execute(
+                f"SELECT numero, sei, titulo, categoria, status FROM arquivo WHERE categoria IN ({','.join('?' * len(cats))})"
+                " ORDER BY numero, ordem", cats):
+            lista_p = pecas.setdefault(n, [])
+            if len(lista_p) < 15:
+                lista_p.append([sei or "", (titulo or "")[:70], cat, st or "?"])
     finally:
         con.close()
     pacotes = {p.stem: p.stat().st_mtime for p in (dados / "pacotes").glob("*.txt")}
@@ -257,7 +287,7 @@ def andamento(banco: Path, dados: Path) -> dict[str, dict]:
     for n, p in proc.items():
         indice = dados / "documentos" / n / "indice.json"
         baixado = n in docs or indice.exists()
-        p.update(util=n in uteis, baixado=baixado, docs=docs.get(n, {}))
+        p.update(util=n in uteis, baixado=baixado, docs=docs.get(n, {}), pecas=pecas.get(n, []))
         if n in pacotes:
             p["pacote"] = "ok" if not indice.exists() or pacotes[n] >= indice.stat().st_mtime else "velho"
         saida[n] = p
@@ -321,6 +351,8 @@ def montar(pastas: dict[str, Path], autos_gaijul: list[dict], gaijul: dict[str, 
     cols = colunas()
     i_autuado = next(i for i, c in enumerate(cols) if c["id"] == "auto.autuado")
     indice, linhas = [], []
+    regras: dict[tuple, list] = {}   # (coluna, tipo de fonte, nível) -> [id, igual, diverge]
+    pares: dict[tuple, list] = {}    # (coluna, coletado, gaijul) -> [id, exib. coletado, exib. gaijul, n]
     for chave in sorted(processo_de):
         numero = processo_de[chave]
         regs = registros.get(chave, {})
@@ -332,7 +364,7 @@ def montar(pastas: dict[str, Path], autos_gaijul: list[dict], gaijul: dict[str, 
         evs = {f: _evidencias(r) for f, r in regs.items()}
         g = gaijul.get(chave)
         gvals = _valores(g) if g else {}
-        codigos, celulas = [], {}
+        codigos, celulas, pares_linha = [], {}, []
         for i, col in enumerate(cols):
             achados = {}
             for f in regs:
@@ -345,13 +377,34 @@ def montar(pastas: dict[str, Path], autos_gaijul: list[dict], gaijul: dict[str, 
             codigos.append((NIVEL[c[1]] if c else "_") + (ENCONTRO[enc] if enc else "_"))
             if c or enc:
                 gexib = _exibir(col["campo"], gv) if not (gv is False and not c) else ""
-                celulas[i] = [c[0] if c else "", c[2] if c else "", c[3] if c else [], gexib]
+                regra = par = -1
+                if c:
+                    k = (i, _tipo_fonte(c[3]), c[1])
+                    r = regras.setdefault(k, [len(regras), 0, 0])
+                    regra = r[0]
+                    if enc == "igual":
+                        r[1] += 1
+                    elif enc == "diverge":
+                        r[2] += 1
+                if enc == "diverge":
+                    k = (i, str(comparavel(col["campo"], c[4])), str(comparavel(col["campo"], gv)))
+                    pr = pares.setdefault(k, [len(pares), c[0], gexib, 0])
+                    pr[3] += 1
+                    par = pr[0]
+                    pares_linha.append(par)
+                celulas[i] = [c[0] if c else "", c[2] if c else "", c[3] if c else [], gexib, regra, par]
         autuado = celulas.get(i_autuado) or ["", "", [], ""]
         obs = [f"{NOME_FONTE[f]}: {r['observacoes']}" for f, r in regs.items() if r.get("observacoes")]
         indice.append([chave, numero, autuado[0] or autuado[3], cod_etapas, "".join(codigos),
-                       "".join(sorted(f[0] for f in regs))])
-        linhas.append({"c": celulas, "obs": obs, "and": dica_etapas})
-    return {"colunas": cols, "linhas": indice}, linhas
+                       "".join(sorted(f[0] for f in regs)), pares_linha])
+        linhas.append({"c": celulas, "obs": obs, "and": dica_etapas, "pecas": (a or {}).get("pecas", [])})
+    lista_regras = [None] * len(regras)
+    for (i, tipo, nivel), (rid, igual, diverge) in regras.items():
+        lista_regras[rid] = [tipo, nivel, igual, diverge]
+    lista_pares = [None] * len(pares)
+    for (i, _, _), (pid, colet, gaij, n) in pares.items():
+        lista_pares[pid] = [i, colet, gaij, n]
+    return {"colunas": cols, "linhas": indice, "regras": lista_regras, "pares": lista_pares}, linhas
 
 
 def gravar(pasta: Path, indice: dict, linhas: list[dict], gerado_em: str, foto_gaijul: str) -> Path:
@@ -483,6 +536,10 @@ td.cel{cursor:help}
 #dica a{color:inherit;text-decoration:underline}
 #dica .fonte{margin-top:6px}
 #dica .sug{font-style:italic}
+#dica button{font:inherit;font-size:12px;padding:2px 8px;margin-top:4px}
+#dica input{font:inherit;font-size:12px;padding:2px 6px;margin-top:4px;width:200px}
+#tabela td.conf-ok{outline:2px solid var(--ok);outline-offset:-2px}
+#tabela td.conf-x{outline:2px solid var(--falha);outline-offset:-2px}
 #dica{position:fixed;z-index:10;max-width:520px;max-height:80vh;overflow:auto;background:var(--dica);color:var(--dica-t);border-radius:8px;padding:10px 12px;font-size:12px;box-shadow:0 6px 24px rgba(0,0,0,.25);display:none;pointer-events:none}
 #dica.fixa{pointer-events:auto;user-select:text}
 #dica h4{margin:0 0 6px;font-size:12px}
@@ -519,6 +576,7 @@ footer{padding:6px 16px;font-size:12px;color:var(--suave);display:flex;gap:10px;
       </select>
       <button id="comparar">Comparar com GAIJUL</button>
       <button id="verEncontros">Tipos de encontro</button>
+      <button id="exportarConf" disabled>Exportar conferência (0)</button>
     </div>
   </div>
   <div class="funil" id="funil"></div>
@@ -557,7 +615,7 @@ const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } 
 const grupos = [...new Set(C.map(c => c.grupo))];
 let visiveis = new Set(ler('omnius-painel-grupos', grupos).filter(g => grupos.includes(g)));
 let comparar = ler('omnius-painel-comparar', true);
-let filtroLeg = null, filtradas = L, fixada = false, filtroEtapa = null, filtroEnc = null;
+let filtroPar = null, filtroLeg = null, filtradas = L, fixada = false, filtroEtapa = null, filtroEnc = null;
 const iCol = id => C.findIndex(c => c.id === id);
 const iJ1 = iCol('j1.resultado'), iJ2 = iCol('j2.resultado');
 const nivel = (l, i) => l[4][2 * i], enc = (l, i) => l[4][2 * i + 1];
@@ -657,11 +715,13 @@ function desenharEncontros() {
 
 function desenharChips() {
   const chips = [];
+  if (filtroPar !== null) { const [i, a, b, q] = D.pares[filtroPar]; chips.push(`<span class="chip">${esc(C[i].rotulo)}: "${esc(a)}" × GAIJUL "${esc(b)}" (${fmt(q)}) <b data-x="par">✕</b></span>`); }
   if (filtroEnc) chips.push(`<span class="chip">${esc(C[filtroEnc[0]].grupo)} · ${esc(C[filtroEnc[0]].rotulo)}: ${ENC[filtroEnc[1]]} <b data-x="enc">✕</b></span>`);
   if (filtroEtapa) chips.push(`<span class="chip">${ETAPAS[filtroEtapa[0]].nome}: ${esc(ETAPAS[filtroEtapa[0]].cod[filtroEtapa[1]])} <b data-x="etapa">✕</b></span>`);
   document.getElementById('chips').innerHTML = chips.join(' ');
   document.querySelectorAll('#chips b').forEach(b => b.onclick = () => {
-    if (b.dataset.x === 'enc') filtroEnc = null; else { filtroEtapa = null; desenharFunil(); }
+    if (b.dataset.x === 'par') filtroPar = null;
+    else if (b.dataset.x === 'enc') filtroEnc = null; else { filtroEtapa = null; desenharFunil(); }
     filtrar();
   });
 }
@@ -696,6 +756,7 @@ function filtrar() {
     if (filtroEtapa && l[3][filtroEtapa[0]] !== filtroEtapa[1]) return false;
     if (filtroEnc && enc(l, filtroEnc[0]) !== filtroEnc[1]) return false;
     if (filtroLeg && !temCelula(l, filtroLeg)) return false;
+    if (filtroPar !== null && !(l[6] || []).includes(filtroPar)) return false;
     return true;
   });
   document.getElementById('caixa').scrollTop = 0; desenharChips(); desenhar();
@@ -730,7 +791,8 @@ function linhaHTML(l, idx) {
     let corpo;
     if (e === 'g' || e === 'n' || e === 'k') corpo = `<span class="v so">${txt(3)}</span>`;
     else corpo = `<span class="v">${txt(0)}</span>` + (e === 'd' ? `<span class="gj">${txt(3)}</span>` : '');
-    return `<td class="cel e-${e}" data-l="${idx}" data-i="${i}">${icone}${corpo}</td>`;
+    const cf = conferidos[l[0] + '|' + C[i].id], mc = cf ? ` conf-${cf.ok ? 'ok' : 'x'}` : '';
+    return `<td class="cel e-${e}${mc}" data-l="${idx}" data-i="${i}">${icone}${corpo}</td>`;
   }).join('');
   const trilho = l[3].split('').map(s => `<i class="s-${s}"></i>`).join('');
   return `<tr class="l"><td class="fixa cel" data-l="${idx}" data-i="-1"><span class="chave">${esc(l[0])}</span><span class="trilho">${trilho}</span></td>${tds}</tr>`;
@@ -795,6 +857,54 @@ function sugestao(n, e, v) {
   return '';
 }
 
+const STATUS_PECA = {ok: 'tem texto', ok_ocr: 'tem texto (OCR)', sem_texto: 'só imagem, OCR pendente',
+  ocr_vazio: 'imagem ilegível no OCR', restrito: 'restrita: não abre em nenhuma unidade', grande: 'maior que 10 MB, não baixada',
+  erro: 'erro no download', casca: 'vazia (casca)'};
+const PECAS_JULG = ['julgamento_1a', 'julgamento_2a', 'decisao_recurso', 'decisao_outra', 'resumo', 'prescricao', 'digitalizacao'];
+const PECAS_AUTO = ['auto_infracao', 'relatorio_circunstanciado', 'parecer', 'resumo', 'julgamento_1a', 'digitalizacao'];
+function motivoFalta(c, det) {
+  const cats = c.grupo.startsWith('Julgamento') ? PECAS_JULG : PECAS_AUTO;
+  const todas = (det.pecas || []).filter(p => cats.includes(p[2]));
+  const ps = todas.filter(p => p[2] !== 'digitalizacao'), dig = todas.filter(p => p[2] === 'digitalizacao');
+  const resumoDig = dig.length ? `<div class="meta">· ${dig.length} peça(s) do volume digitalizado de papel: ` +
+    Object.entries(dig.reduce((o, p) => (o[STATUS_PECA[p[3]] || p[3]] = (o[STATUS_PECA[p[3]] || p[3]] || 0) + 1, o), {}))
+      .map(([k, q]) => `${q} ${k}`).join(', ') + '</div>' : '';
+  if (!ps.length && dig.length) return '<div>Só há o volume digitalizado de papel; o dado, se existir, está nas páginas dele.</div>' + resumoDig;
+  if (!ps.length) return '<div>Nenhuma peça desse tipo foi baixada: na árvore do processo não há decisão, Resumo, auto ou relatório com esse dado (ou o processo não foi encontrado).</div>';
+  const temTexto = ps.some(p => p[3] === 'ok' || p[3] === 'ok_ocr');
+  return `<div>${temTexto ? 'Há peça com texto: a regra ainda não reconhece o valor (candidato a leitura e regra nova).' :
+    'Nenhuma peça útil tem texto legível.'}</div>` +
+    ps.slice(0, 8).map(p => `<div class="meta">· ${esc(p[1])}${p[0] ? ' (SEI ' + esc(p[0]) + ')' : ''}: <b>${esc(STATUS_PECA[p[3]] || p[3])}</b></div>`).join('') + resumoDig;
+}
+
+// Conferência humana: fica no navegador e sai num CSV.
+const CHAVE_CONF = 'omnius-painel-conferencia';
+let conferidos = ler(CHAVE_CONF, {});
+function marcar(l, i, ok) {
+  const v = (detalhe(l) || {c: {}}).c[i] || ['', '', [], ''];
+  const k = l[0] + '|' + C[i].id;
+  const valor = document.getElementById('valorCerto')?.value || '';
+  if (conferidos[k] && conferidos[k].ok === ok && !valor) delete conferidos[k];
+  else conferidos[k] = {ok, valor, coletado: v[0], gaijul: v[3], processo: l[1], quando: new Date().toISOString()};
+  guardar(CHAVE_CONF, conferidos); atualizarConf(); renderizar();
+}
+function atualizarConf() {
+  const n = Object.keys(conferidos).length;
+  document.getElementById('exportarConf').textContent = `Exportar conferência (${n})`;
+  document.getElementById('exportarConf').disabled = !n;
+}
+function exportarConf() {
+  const linhas = [['chave_ai', 'processo', 'coluna', 'situacao', 'valor_correto', 'coletado', 'gaijul', 'quando']];
+  for (const [k, r] of Object.entries(conferidos)) {
+    const [chave, col] = k.split('|');
+    linhas.push([chave, r.processo, col, r.ok ? 'certo' : 'errado', r.valor, r.coletado, r.gaijul, r.quando]);
+  }
+  const csv = linhas.map(l => l.map(x => '"' + String(x ?? '').replace(/"/g, '""') + '"').join(';')).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], {type: 'text/csv'}));
+  a.download = 'conferencia-painel.csv'; a.click();
+}
+
 function conteudoDica(td) {
   const l = filtradas[+td.dataset.l], det = detalhe(l) || {c: {}, obs: [], and: []}, i = +td.dataset.i;
   if (i < 0) {
@@ -816,6 +926,19 @@ function conteudoDica(td) {
   else h += `<div>A coleta não achou este campo.</div>`;
   h += `</div>`;
   if (comparar && e !== '_') h += `<div class="f"><b>GAIJUL:</b> ${esc(v[3] || '—')} · <b>${ENC[e]}</b><div>${EXPLICA_ENC[e]}</div></div>`;
+  if (comparar && e === 'd' && v[5] >= 0 && D.pares[v[5]]) {
+    const [, colet, gaij, qtd] = D.pares[v[5]];
+    h += `<div class="f"><b>Padrão:</b> esta mesma divergência (coletado "${esc(colet)}" × GAIJUL "${esc(gaij)}") aparece em <b>${fmt(qtd)}</b> autos. ` +
+      (qtd > 20 ? 'Muitos casos iguais sugerem convenção ou regra sistemática, não erro isolado. ' : '') +
+      `<a href="#" data-par="${v[5]}">Filtrar estes autos</a></div>`;
+  }
+  if (v[4] >= 0 && D.regras[v[4]]) {
+    const [tipo, , igual, diverge] = D.regras[v[4]], tot = igual + diverge;
+    h += `<div class="f"><b>Como foi achado:</b> ${esc(tipo)}, confiança ${NIVEL[n].replace('confiança ', '')}. ` +
+      (tot >= 20 ? `Valores achados assim, neste campo, concordam com o GAIJUL em <b>${Math.round(100 * igual / tot)}%</b> dos ${fmt(tot)} casos em que o GAIJUL tem o campo.` :
+                   'Poucos casos com o GAIJUL preenchido para medir a concordância.') + `</div>`;
+  }
+  if (n === '_') h += `<div class="f"><b>Por que falta</b>${motivoFalta(c, det)}</div>`;
   if (v[1]) h += `<div class="nota">${esc(v[1])}</div>`;
   if (v[2].length) {
     h += `<div class="f"><b>De onde veio</b></div>`;
@@ -829,7 +952,12 @@ function conteudoDica(td) {
   }
   const sug = sugestao(n, e, v);
   if (sug) h += `<div class="f sug">💡 ${esc(sug)}</div>`;
-  h += `<div class="f"><a href="${pasta(l)}" target="_blank">Abrir os documentos baixados do processo ${esc(l[1])}</a> · clique na célula para fixar</div>`;
+  const k = l[0] + '|' + c.id, cf = conferidos[k];
+  h += `<div class="f conf"><b>Conferência:</b> ${cf ? (cf.ok ? '✔ marcado como certo' : '✖ marcado como errado') + (cf.valor ? ' · correto: ' + esc(cf.valor) : '') : 'não conferido'}` +
+    (fixada ? `<div><button data-ok="1">✔ Certo</button> <button data-ok="0">✖ Errado</button> ` +
+              `<input id="valorCerto" placeholder="valor correto (opcional)" value="${esc(cf?.valor || '')}"></div>` :
+              `<div class="meta">Clique na célula para fixar este cartão e marcar a conferência.</div>`) + `</div>`;
+  h += `<div class="f"><a href="${pasta(l)}" target="_blank">Abrir os documentos baixados do processo ${esc(l[1])}</a></div>`;
   return h;
 }
 
@@ -851,9 +979,18 @@ tbody.addEventListener('mousemove', ev => { if (!fixada && dica.style.display ==
 tbody.addEventListener('mouseout', ev => { if (!fixada && !ev.relatedTarget?.closest?.('td.cel')) dica.style.display = 'none'; });
 tbody.addEventListener('click', ev => {
   const td = ev.target.closest('td.cel'); if (!td) return;
+  fixada = true; ultimaCelula = td;
   dica.innerHTML = conteudoDica(td); dica.style.display = 'block'; posicionar(ev);
-  fixada = true; dica.classList.add('fixa'); ev.stopPropagation();
+  dica.classList.add('fixa'); ev.stopPropagation();
 });
+dica.addEventListener('click', ev => {
+  const a = ev.target.closest('a[data-par]');
+  if (a) { ev.preventDefault(); filtroPar = +a.dataset.par; soltar(); filtrar(); return; }
+  const b = ev.target.closest('button[data-ok]');
+  if (b && ultimaCelula) { marcar(filtradas[+ultimaCelula.dataset.l], +ultimaCelula.dataset.i, b.dataset.ok === '1');
+                           dica.innerHTML = conteudoDica(ultimaCelula); }
+});
+let ultimaCelula = null;
 function soltar() { fixada = false; dica.classList.remove('fixa'); dica.style.display = 'none'; }
 document.addEventListener('click', ev => { if (fixada && !dica.contains(ev.target)) soltar(); });
 document.addEventListener('keydown', ev => { if (ev.key === 'Escape') soltar(); });
@@ -873,6 +1010,8 @@ document.getElementById('verEncontros').onclick = () => {
   if (!caixa.classList.contains('aberto') && !caixa.innerHTML) desenharEncontros();
   caixa.classList.toggle('aberto');
 };
+document.getElementById('exportarConf').onclick = exportarConf;
+atualizarConf();
 desenharFunil(); desenharLegenda(); desenharGrupos(); filtrar();
 </script>
 </body>
