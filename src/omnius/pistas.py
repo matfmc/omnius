@@ -639,7 +639,8 @@ def extrair(chave_ai: str, pacote: Pacote, arvore: list[dict]) -> Registro:
                 observacao=f"Decisão SEI nº {sei} (segundo o Resumo)" if sei else "Segundo o Resumo da COARR"))
             trecho = f"Julgamento {instancia}a instância {do_resumo[f'data{instancia}']}"
             for campo in ("resultado", "data_julgamento", "observacao"):
-                evid(f"julgamentos[{idx}].{campo}", None, "Resumo", trecho, "media")
+                conf = "alta" if campo == "data_julgamento" and instancia == 2 else "media"
+                evid(f"julgamentos[{idx}].{campo}", None, "Resumo", trecho, conf)
             if instancia == 1 and do_resumo.get("gr"):
                 evid(f"julgamentos[{idx}].unidade_julgamento", None, "Resumo", do_resumo["gr"], "media")
             if julgamentos[idx].valor_multa is not None:
@@ -649,6 +650,17 @@ def extrair(chave_ai: str, pacote: Pacote, arvore: list[dict]) -> Registro:
     campos_auto = {k: v for k, v in auto.items() if k in Auto.model_fields}
     return Registro(chave_ai=chave_ai, processo_pesquisado=pacote.processo, auto=Auto(**campos_auto),
                     termos=termos, julgamentos=julgamentos, evidencias=ev)
+
+
+# Regras que concordaram com o GAIJUL em 95% ou mais (n >= 50) quando o GAIJUL tem
+# o campo (medido em 2026-10-07 sobre ~17 mil autos): sobem para confiança alta.
+# HOMOLOGADO PARCIALMENTE/MAJORADO ficam médias: o GAIJUL grava HOMOLOGADO mesmo com
+# o valor alterado (convenção), então a concordância não mede o acerto.
+_RESULTADOS_CONFIAVEIS = {("julgamento_1a", "HOMOLOGADO"), ("julgamento_1a", "ADESÃO À SOLUÇÃO LEGAL")}
+
+
+def _confianca_resultado(p, resultado: str) -> str:
+    return "alta" if (p.categoria, resultado) in _RESULTADOS_CONFIAVEIS else "media"
 
 
 def _julgamento(p, instancia: int, auto: dict, valor_julgado: dict, do_resumo: dict,
@@ -676,7 +688,7 @@ def _julgamento(p, instancia: int, auto: dict, valor_julgado: dict, do_resumo: d
         situacao_apreensao=sit_apreensao, observacao=f"Decisão SEI nº {p.sei} ({p.titulo})"))
     if mudou_valor:
         evid(f"julgamentos[{idx}].valor_multa", p.sei, "Resumo", f"Valor do auto julgado R$ {julgado}", "media")
-    evid(f"julgamentos[{idx}].resultado", p.sei, p.titulo, texto[-1500:][:300], "media")
+    evid(f"julgamentos[{idx}].resultado", p.sei, p.titulo, texto[-1500:][:300], _confianca_resultado(p, resultado))
     evid(f"julgamentos[{idx}].observacao", p.sei, p.titulo, p.titulo)
     for campo, valor in (("situacao_embargo", sit_embargo), ("situacao_apreensao", sit_apreensao)):
         if valor:
@@ -688,7 +700,8 @@ def _julgamento(p, instancia: int, auto: dict, valor_julgado: dict, do_resumo: d
         else:
             evid(f"julgamentos[{idx}].data_julgamento", p.sei, p.titulo, f"data pelo {fonte}: {data}", "media")
     if unidade:
-        evid(f"julgamentos[{idx}].unidade_julgamento", p.sei, p.titulo, texto[:300], "media")
+        conf = "alta" if instancia == 2 and p.categoria == "julgamento_2a" else "media"
+        evid(f"julgamentos[{idx}].unidade_julgamento", p.sei, p.titulo, texto[:300], conf)
 
 
 # Seções do Decreto 6.514/2008, como o GAIJUL grava em tipo_infracao.
