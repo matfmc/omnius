@@ -171,6 +171,18 @@ def baixar_processo(cliente: ClienteSEI, numero: str, pasta: Path,
     pasta.mkdir(parents=True, exist_ok=True)
     arquivos = selecionar(arv, com_digitalizacao)
     origem = cliente.unidade_atual
+    # Rebaixa (fase 2): o que já veio com texto na rodada anterior não volta ao SEI.
+    anterior = pasta / "indice.json"
+    if anterior.exists():
+        feitos = {d["id_documento"]: d for d in json.loads(anterior.read_text(encoding="utf-8"))["documentos"]
+                  if d.get("status") in ("ok", "ok_ocr", "sem_texto", "ocr_vazio") and d.get("arquivo")
+                  and (pasta / d["arquivo"]).exists()}
+        for a in arquivos:
+            d = feitos.get(a.id_documento)
+            if a.selecionado and d:
+                for campo in ("status", "tipo", "arquivo", "texto", "paginas", "caracteres", "unidade"):
+                    if hasattr(a, campo) and campo in d:
+                        setattr(a, campo, d[campo])
 
     def tentar(nos: dict, unidade: str) -> None:
         for a in arquivos:

@@ -276,13 +276,16 @@ def documentos(
     todos: Annotated[bool, typer.Option(help="Todos os processos com árvore, e não só a amostra.")] = False,
     sem_digitalizacao: Annotated[bool, typer.Option(help="Pula os volumes digitalizados (grandes).")] = False,
     limite_mb: Annotated[float, typer.Option(help="Não baixa documento maior que isso (0 = sem limite); fica 'grande'.")] = 0,
+    lista: Annotated[Optional[Path], typer.Option(help="Arquivo com um processo por linha (ex.: fase 2).")] = None,
 ) -> None:
-    """Baixa os documentos selecionados dos processos da amostra (ou de --todos, ou dos --numero)."""
+    """Baixa os documentos selecionados dos processos da amostra (ou de --todos, --numero ou --lista)."""
     cfg = carregar()
     banco = Banco(cfg.banco)
     registrar = Registro(cfg)
     if numero:
         alvos = [n for n in ("".join(c for c in x if c.isdigit()) for x in numero) if n]
+    elif lista:
+        alvos = [l.strip() for l in lista.read_text(encoding="utf-8").splitlines() if l.strip()]
     else:
         if todos:
             # Só processos cuja árvore tem peça selecionada; os com decisão no título primeiro,
@@ -689,13 +692,16 @@ def metas(
                                       {a["chave_ai"]: a for a in conteudo["exportados"]},
                                       visualizar_mod.andamento(cfg.banco, cfg.dados))
     geral, por = metas_mod.placar(indice)
+    prio, _ = metas_mod.placar(indice, metas_mod.PRIORIDADE)
+    typer.echo(f"PRIORIDADE (julgamento e autoria): completude {prio['completude']:.1%} · alta {prio['alta']:.1%}")
     typer.echo(f"{geral['autos']:,} autos com coleta · completude {geral['completude']:.1%} (meta 90%) · "
                f"confiança alta {geral['alta']:.1%} (meta 95%)".replace(",", "."))
     typer.echo(f"{'campo':34} {'falta':>7} {'compl.':>7} {'alta':>6} {'méd/baixa':>9}")
-    for k, t in sorted(por.items(), key=lambda x: -(x[1]["falta"] + x[1]["media_baixa"]))[:campos]:
+    ordem = sorted(por.items(), key=lambda x: (x[0] not in metas_mod.PRIORIDADE, -(x[1]["falta"] + x[1]["media_baixa"])))
+    for k, t in ordem[:campos]:
         typer.echo(f"{k:34} {t['falta']:7} {t['completude']:7.0%} {t['alta']:6.0%} {t['media_baixa']:9}")
     if rodada:
-        metas_mod.registrar(cfg.dados / "extracao" / "metas.csv", rodada, geral)
+        metas_mod.registrar(cfg.dados / "extracao" / "metas.csv", rodada, geral, prio)
 
 
 @app.command()
