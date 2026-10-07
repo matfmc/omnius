@@ -23,7 +23,7 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Annotated, Optional
 
 import typer
@@ -55,6 +55,11 @@ class Registro:
         linha = {"ts": datetime.now().isoformat(timespec="seconds"), "evento": evento, **dados}
         with self.arquivo.open("a", encoding="utf-8") as f:
             f.write(json.dumps(linha, ensure_ascii=False) + "\n")
+
+
+def _duracao(segundos: float) -> str:
+    h, resto = divmod(int(segundos), 3600)
+    return f"{h}h{resto // 60:02d}" if h else f"{resto // 60} min"
 
 
 def _salvar_brutos(cfg: Config, numero: str, paginas: list[str]) -> None:
@@ -143,13 +148,31 @@ def arvore(
 
     erros_seguidos = 0
     inicio = time.monotonic()
+    contagem = {"ok": 0, "nao_encontrado": 0, "erro": 0}
+    ultimo_resumo = inicio
+
+    def resumo(i: int) -> str:
+        decorrido = time.monotonic() - inicio
+        taxa = i / decorrido if decorrido else 0
+        falta = (len(alvos) - i) / taxa if taxa else 0
+        fim = datetime.now() + timedelta(seconds=falta)
+        return (f"── {i:,}/{len(alvos):,} ({100 * i / len(alvos):.1f}%) · {taxa:.1f} proc/s · "
+                f"ok {contagem['ok']:,} · não encontrados {contagem['nao_encontrado']:,} · "
+                f"erros {contagem['erro']:,} · faltam ~{_duracao(falta)} (termina por volta de {fim:%H:%M}) ──"
+                ).replace(",", ".")
+
     registrar("inicio", processos=len(alvos), paralelo=paralelo)
-    typer.echo(f"{len(alvos)} processos nesta rodada, {paralelo} sessões em paralelo")
+    typer.echo(f"{len(alvos)} processos nesta rodada, {paralelo} sessões do SEI em paralelo")
+    typer.echo("cada linha: [andamento] processo  resultado  documentos na árvore  requisições  tempo")
     executor = ThreadPoolExecutor(max_workers=paralelo)
     futuros = [executor.submit(coletar, n) for n in alvos]
     try:
         for i, fut in enumerate(as_completed(futuros), 1):
             num, arv, erro, ms, req = fut.result()
+            contagem["erro" if erro else "nao_encontrado" if arv is None else "ok"] += 1
+            if i == len(alvos) or time.monotonic() - ultimo_resumo >= 20:
+                typer.echo(resumo(i))
+                ultimo_resumo = time.monotonic()
             if erro:  # registra e segue; erros seguidos param a rodada
                 banco.marcar(num, "erro", ms=ms, requisicoes=req, erro=erro)
                 registrar("processo", numero=num, status="erro", ms=ms, req=req, erro=erro)
@@ -211,10 +234,18 @@ def criar_amostra(
         w.writerows(linhas)
     exportados = gaijul.exportar(cfg.gaijul_dsn, [l["chave_ai"] for l in linhas])
     (pasta / "gaijul.json").write_text(json.dumps(exportados, ensure_ascii=False, indent=2), encoding="utf-8")
-    with (pasta / "gaijul.csv").open("w", encoding="utf-8-sig", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=list(exportados[0]))
-        w.writeheader()
-        w.writerows(exportados)
+    # Uma planilha por tabela, para abrir no Excel.
+    tabelas = {
+        "gaijul-auto.csv": [{"chave_ai": e["chave_ai"], **e["auto"]} for e in exportados],
+        "gaijul-termos.csv": [{"chave_ai": e["chave_ai"], **t} for e in exportados for t in e["termos"]],
+        "gaijul-julgamentos.csv": [{"chave_ai": e["chave_ai"], **j} for e in exportados for j in e["julgamentos"]],
+    }
+    for nome, registros in tabelas.items():
+        if registros:
+            with (pasta / nome).open("w", encoding="utf-8-sig", newline="") as f:
+                w = csv.DictWriter(f, fieldnames=list(registros[0]), delimiter=";")
+                w.writeheader()
+                w.writerows(registros)
 
     por_estrato: dict[str, int] = {}
     for l in linhas:
@@ -347,13 +378,15 @@ def gabarito() -> None:
             invalidos.append(f"{caminho.name}: {str(e)[:300]}")
             continue
         validos += 1
-        for campo, valor in reg.campos.model_dump().items():
-            if valor is not None:
-                preenchidos[campo] = preenchidos.get(campo, 0) + 1
-        sem_evidencia = set(k for k, v in reg.campos.model_dump().items() if v is not None) - {
-            e.campo for e in reg.evidencias}
+        exigidos = esquema.caminhos_preenchidos(reg)
+        for c in exigidos:
+            chave = re.sub(r"\[\d+\]", "", c)
+            preenchidos[chave] = preenchidos.get(chave, 0) + 1
+        sem_evidencia = exigidos - {e.campo for e in reg.evidencias}
         if sem_evidencia:
-            invalidos.append(f"{caminho.name}: campos sem evidência {sorted(sem_evidencia)}")
+            invalidos.append(f"{caminho.name}: sem evidência {sorted(sem_evidencia)}")
+        if any(j.processo_decisao for j in reg.julgamentos):
+            invalidos.append(f"{caminho.name}: processo_decisao preenchido (deve ficar nulo)")
     typer.echo(f"válidos: {validos}; faltando: {len(faltando)}; com problema: {len(invalidos)}")
     for p in invalidos:
         typer.echo(f"  {p}")
@@ -376,8 +409,14 @@ def comparar_cmd() -> None:
         if not caminho.exists():
             continue
         reg = esquema.Registro.model_validate_json(caminho.read_text(encoding="utf-8"))
+        evid = {}
+        for e in reg.evidencias:
+            evid.setdefault(e.campo, e)
         for l in comparar_mod.comparar(reg, gaijul_amostra.get(chave, {})):
-            linhas.append({"estrato": estratos[chave], **l})
+            e = evid.get(l["caminho"] or "")
+            linhas.append({"chave_ai": chave, "estrato": estratos[chave], **l,
+                           "evidencia_sei": e.sei if e else None, "trecho": e.trecho if e else None,
+                           "confianca": e.confianca if e else None})
     if not linhas:
         typer.echo("nenhum registro do gabarito para comparar")
         return
@@ -390,15 +429,17 @@ def comparar_cmd() -> None:
         w.writeheader()
         w.writerows(linhas)
 
-    ordem = ["igual", "diverge", "so_sei", "so_gaijul", "marcador", "vazio"]
+    ordem = ["igual", "diverge", "texto", "so_sei", "so_gaijul", "marcador", "extra"]
     typer.echo(f"{len({l['chave_ai'] for l in linhas})} autos comparados\n")
-    typer.echo(f"{'campo':28}" + "".join(f"{s:>10}" for s in ordem))
+    typer.echo(f"{'grupo.campo':36}" + "".join(f"{s:>10}" for s in ordem))
     por_campo: dict[str, dict[str, int]] = {}
     for l in linhas:
-        por_campo.setdefault(l["campo"], {}).setdefault(l["situacao"], 0)
-        por_campo[l["campo"]][l["situacao"]] += 1
+        chave = f"{l['grupo']}.{l['campo']}" if l["grupo"] not in ("termos", "extras") else l["grupo"]
+        por_campo.setdefault(chave, {}).setdefault(l["situacao"], 0)
+        por_campo[chave][l["situacao"]] += 1
     for campo, cont in por_campo.items():
-        typer.echo(f"{campo:28}" + "".join(f"{cont.get(s, 0):>10}" for s in ordem))
+        if any(cont.get(s) for s in ordem):
+            typer.echo(f"{campo:36}" + "".join(f"{cont.get(s, 0):>10}" for s in ordem))
     typer.echo(f"\ndetalhe: {arquivo}")
 
 
