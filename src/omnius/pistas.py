@@ -578,10 +578,10 @@ def extrair(chave_ai: str, pacote: Pacote, arvore: list[dict]) -> Registro:
             # Só o auto desta chave: há processos com o PDF de outro auto.
             if chave.startswith(_ident(numero)):
                 auto["numero_ai"] = numero if m[1] else numero.upper()
-                evid("auto.numero_ai", d.get("sei"), titulo, titulo, "media")
+                evid("auto.numero_ai", d.get("sei"), titulo, titulo, "alta")
                 if m[1] and chave == _ident(numero + m[2]):
                     auto["serie"] = m[2].upper()
-                    evid("auto.serie", d.get("sei"), titulo, titulo, "media")
+                    evid("auto.serie", d.get("sei"), titulo, titulo, "alta")
 
     # Peças: formulários e Resumo primeiro (dados do auto e valores), decisões depois.
     valor_julgado: dict[int, float] = {}
@@ -647,7 +647,13 @@ def extrair(chave_ai: str, pacote: Pacote, arvore: list[dict]) -> Registro:
             if julgamentos[idx].valor_multa is not None:
                 evid(f"julgamentos[{idx}].valor_multa", None, "Resumo", f"Valor do auto julgado {julgado}", "media")
 
-    _derivados(auto, termos, julgamentos, evid)
+    # Nº do auto que não é o da chave fica médio; descrição pela frase-modelo entre aspas, alta.
+    for e in ev:
+        if e.campo == "auto.numero_ai" and auto.get("numero_ai") and not chave.startswith(_ident(auto["numero_ai"])):
+            e.confianca = "media"
+        if e.campo == "auto.desc_ai" and re.search(r"seguinte descri|fato descrito", e.trecho, re.I):
+            e.confianca = "alta"
+    _derivados(auto, termos, julgamentos, evid, ev)
     campos_auto = {k: v for k, v in auto.items() if k in Auto.model_fields}
     return Registro(chave_ai=chave_ai, processo_pesquisado=pacote.processo, auto=Auto(**campos_auto),
                     termos=termos, julgamentos=julgamentos, evidencias=ev)
@@ -742,36 +748,45 @@ _SANCAO_DO_TERMO = {"EMBARGO": "embargo", "APREENSAO": "apreensao", "DEMOLICAO":
                     "DESTRUICAO": "destruicao", "GUARDA": "guarda"}
 
 
-def _derivados(auto: dict, termos: list, julgamentos: list, evid) -> None:
-    """Campos que se deduzem com segurança dos já achados."""
+def _derivados(auto: dict, termos: list, julgamentos: list, evid, ev: list | None = None) -> None:
+    """Campos que se deduzem com segurança dos já achados. A dedução é determinística,
+    então herda a confiança do campo de origem."""
+    confs = {e.campo: e.confianca for e in (ev or [])}
+
+    def de(campo: str) -> str:
+        return confs.get(campo, "media")
     numero = auto.get("numero_ai")
     if numero and "origem" not in auto:
         auto["origem"] = "PAPEL" if auto.get("serie") or numero.isdigit() else "ELETRONICO"
-        evid("auto.origem", None, None, f"formato do número do auto: {numero}{auto.get('serie') or ''}", "media")
+        evid("auto.origem", None, None, f"formato do número do auto: {numero}{auto.get('serie') or ''}", de("auto.numero_ai"))
     if auto.get("autuado") and "conhecimento_autoria" not in auto:
         auto["conhecimento_autoria"] = "CONHECIDA"
-        evid("auto.conhecimento_autoria", None, None, f"autuado identificado: {auto['autuado']}", "media")
+        evid("auto.conhecimento_autoria", None, None, f"autuado identificado: {auto['autuado']}", de("auto.autuado"))
     artigo = auto.get("artigo_1")
     if artigo and "tipo_infracao" not in auto:
         n = int(artigo.split("-")[1])
         secao = next((s for a, b, s in SECOES if a <= n <= b), None)
         if secao:
             auto["tipo_infracao"] = secao
-            evid("auto.tipo_infracao", None, None, f"{artigo} está na seção '{secao}' do Decreto 6.514/2008", "media")
+            evid("auto.tipo_infracao", None, None, f"{artigo} está na seção '{secao}' do Decreto 6.514/2008", de("auto.artigo_1"))
     for t in termos:
         campo = _SANCAO_DO_TERMO.get(t.tipo_termo)
         if campo and campo not in auto:
             auto[campo] = True
-            evid(f"auto.{campo}", None, None, f"termo de {t.tipo_termo.lower()} {t.codigo}", "media")
+            evid(f"auto.{campo}", None, None, f"termo de {t.tipo_termo.lower()} {t.codigo}", "alta")
+    if auto.get("valor_multa") and "multa" not in auto:
+        auto["multa"] = True
+        evid("auto.multa", None, None, f"auto com multa de R$ {auto['valor_multa']}", de("auto.valor_multa"))
     prescrito = next((j for j in julgamentos if j.resultado == "PRESCRITO"), None)
     if prescrito:
         auto["prescrito"] = True
-        evid("auto.prescrito", None, None, prescrito.observacao or "julgamento PRESCRITO", "media")
+        conf_p = de(f"julgamentos[{julgamentos.index(prescrito)}].resultado")
+        evid("auto.prescrito", None, None, prescrito.observacao or "julgamento PRESCRITO", conf_p)
         if prescrito.data_julgamento:
             auto["data_decisao_prescricao"] = prescrito.data_julgamento
             evid("auto.data_decisao_prescricao", None, None,
-                 f"data do julgamento PRESCRITO {prescrito.data_julgamento}", "media")
+                 f"data do julgamento PRESCRITO {prescrito.data_julgamento}", conf_p)
         m = re.search(r"SEI nº (\d+)", prescrito.observacao or "")
         if m:
             auto["numero_decisao_prescricao"] = m[1]
-            evid("auto.numero_decisao_prescricao", m[1], None, prescrito.observacao, "media")
+            evid("auto.numero_decisao_prescricao", m[1], None, prescrito.observacao, conf_p)

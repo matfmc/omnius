@@ -22,11 +22,11 @@ def test_fontes_discordam_e_conflito():
     assert c[1] == "conflito" and c[0] == "R$ 500,00"
 
 
-def test_fonte_unica_usa_a_evidencia_e_deduzido_e_baixa():
+def test_fonte_unica_usa_a_evidencia_e_deduzido_herda_confianca():
     assert visualizar.celula(COL_VALOR, {"regex": (800.0, ev("media"))}, "1-A")[1] == "media"
     deduzido = {"campo": "auto.origem", "sei": None, "titulo": None, "trecho": "formato", "confianca": "media"}
     assert visualizar.celula({"id": "auto.origem", "campo": "origem"},
-                             {"regex": ("PAPEL", deduzido)}, "1-A")[1] == "baixa"
+                             {"regex": ("PAPEL", deduzido)}, "1-A")[1] == "media"
 
 
 def test_numero_de_outro_auto_e_conflito():

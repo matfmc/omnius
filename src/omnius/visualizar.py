@@ -192,7 +192,7 @@ def celula(col: dict, achados: dict[str, tuple], chave_ai: str) -> list | None:
             nota = "Mesmo valor, escrito de formas diferentes."
     else:
         conf = (ev or {}).get("confianca") or ("media" if exibida == "regex" else "alta")
-        nivel = "baixa" if _deduzido(ev) else conf
+        nivel = conf  # dedução determinística herda a confiança da origem (pistas._derivados)
         if len(presentes) > 1:
             nota = "Texto diferente entre as fontes; vale o da leitura."
     if col["id"] == "auto.numero_ai":
