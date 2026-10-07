@@ -166,7 +166,7 @@ def _literal(texto: str, padrao: str) -> str | None:
     return re.sub(r"\s+", " ", m[0]).strip(" -–") if m else None
 
 
-_UNIDADE_2A = (r"Diretoria de Cria[çc][ãa]o e Manejo[^\n]{0,40}|\bDIMAN\b|"
+_UNIDADE_2A = (r"GABINETE DA PRESID[ÊE]NCIA|\bGABIN/PRESI\b|Diretoria de Cria[çc][ãa]o e Manejo[^\n]{0,40}|\bDIMAN\b|"
                r"Presid[êe]ncia[^\n]{0,30}|Presidente[^\n]{0,40}")
 _UNIDADE_1A = (r"\b(?:EJUNI|EIJAI)\b|Equipe de Instru[çc][ãa]o (?:Processual )?e Julgamento|"
                r"Ger[êe]ncia Regional\s*(?:n\W*)?\d|\bGR\s*-?\s*\d\b")
@@ -706,6 +706,32 @@ def extrair(chave_ai: str, pacote: Pacote, arvore: list[dict]) -> Registro:
             if julgamentos[idx].valor_multa is not None:
                 evid(f"julgamentos[{idx}].valor_multa", None, "Resumo", f"Valor do auto julgado {julgado}", "media")
 
+    # Autoria em prosa (leituras 35 e 36): autor não identificado, CPF mascarado, CPF
+    # completo conferido com o mascarado, data por "Em dd/mm/aaaa, o senhor X foi autuado".
+    tudo_txt = "\n".join(p.texto for p in pacote.pecas).replace("\u200b", "")
+    if "autuado" not in auto and "conhecimento_autoria" not in auto and \
+            re.search(r"autor (nao identificado|desconhecido)", normalizar(tudo_txt)):
+        auto["conhecimento_autoria"], auto["tipo_documento"] = "DESCONHECIDA", "NAO_INFORMADO"
+        evid("auto.conhecimento_autoria", None, "texto", "autor não identificado/desconhecido")
+        evid("auto.tipo_documento", None, "texto", "autor não identificado/desconhecido")
+    mascara = re.search(r"\*{3}\.?(\d{3})\.?(\d{3})-?\*{2}", tudo_txt)
+    if "documento" not in auto:
+        for m in re.finditer(r"CPF\s*(?:n[º°o.]*)?\s*:?\s*(\d{3}\.\d{3}\.\d{3}-\d{2})", tudo_txt):
+            d = re.sub(r"\D", "", m[1])
+            if mascara and d[3:9] == mascara[1] + mascara[2]:
+                auto["documento"], auto["tipo_documento"] = d, "CPF"
+                evid("auto.documento", None, "texto", _trecho(tudo_txt, m.start(), m.end(), 20))
+                evid("auto.tipo_documento", None, "texto", _trecho(tudo_txt, m.start(), m.end(), 20))
+                break
+    if mascara and "tipo_documento" not in auto:
+        auto["tipo_documento"] = "CPF"
+        evid("auto.tipo_documento", None, "texto", mascara[0])
+    if "data_lavratura" not in auto:
+        m = re.search(r"Em\s+(\d{2}/\d{2}/\d{4}),\s+o\(?a?\)?\s*senhor[a]?\s+.{3,80}?\s+foi\s+autuad[oa]", tudo_txt, re.I)
+        if m and _data_iso(m[1]):
+            auto["data_lavratura"] = _data_iso(m[1])
+            evid("auto.data_lavratura", None, "texto", m[0][:200], "media")
+
     # Nº do auto que não é o da chave fica médio; descrição pela frase-modelo entre aspas, alta.
     for e in ev:
         if e.campo == "auto.numero_ai" and auto.get("numero_ai") and not chave.startswith(_ident(auto["numero_ai"])):
@@ -735,7 +761,7 @@ _DISPOSITIVO_FORTE = [
                 r"declaro (a )?nul\w* do auto|(^|\. )anular o auto"),
     ("PRESCRITO", r"declaro a (ocorrencia da )?prescricao|decid\w* pel[ao] (reconhecimento da )?prescricao"),
     ("HOMOLOGADO", r"decid\w* pela homologacao do auto de infracao(?! .{0,20}parcial)|"
-                   r"decido pela manutencao da decisao da autoridade julgadora de primeira instancia|"
+                   r"decido pela manutencao (integral )?da decisao (da autoridade julgadora )?de primeira instancia|"
                    r"recurso administrativo, o qual foi conhecido e a decisao mantida|"
                    r"julgo procedente a autuacao|homologo o auto de infracao"),
     ("ADESÃO À SOLUÇÃO LEGAL", r"deferimento do pedido de adesao"),
@@ -805,6 +831,10 @@ def _julgamento(p, instancia: int, auto: dict, valor_julgado: dict, do_resumo: d
     if unidade:
         # Cabeçalho da peça de julgamento: 97% de acerto na 1ª (n=153) e 100% na 2ª contra as referências.
         conf = "alta" if (instancia, p.categoria) in ((1, "julgamento_1a"), (2, "julgamento_2a")) else "media"
+        # Cabeçalho fixo da 2ª instância (leituras 20, 22, 28): Gabinete da Presidência ou DIMAN.
+        if instancia == 2 and re.search(r"gabinete da presidencia|gabin/presi|diretoria de criacao e manejo|\bdiman\b",
+                                        normalizar(texto[:1500])):
+            conf = "alta"
         evid(f"julgamentos[{idx}].unidade_julgamento", p.sei, p.titulo, texto[:300], conf)
 
 
