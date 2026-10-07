@@ -773,6 +773,14 @@ def extrair(chave_ai: str, pacote: Pacote, arvore: list[dict]) -> Registro:
         auto["conhecimento_autoria"], auto["tipo_documento"] = "DESCONHECIDA", "NAO_INFORMADO"
         evid("auto.conhecimento_autoria", None, "texto", "autor não identificado/desconhecido")
         evid("auto.tipo_documento", None, "texto", "autor não identificado/desconhecido")
+    # Memorando de encaminhamento (texto datilografado, mesmo quando o formulário do auto
+    # é manuscrito e o OCR não lê): "tendo como autuado o Sr. FULANO" (lote 45).
+    if "autuado" not in auto:
+        m = re.search(r"(?:tendo como autuad[oa]|autuad[oa])\s+(?:o|a)\s+Sr[a]?\.?\s+([A-ZÀ-Ú][A-Za-zÀ-ú' ]{3,80}?)(?=[,.;\n(]|\s+(?:CPF|portador|inscrit|residente))",
+                      tudo_txt)
+        if m and nome_valido(m[1]):
+            auto["autuado"] = m[1].strip()
+            evid("auto.autuado", None, "texto", _trecho(tudo_txt, m.start(), m.end(), 0), "media")
     mascara = re.search(r"\*{3}\.?(\d{3})\.?(\d{3})-?\*{2}", tudo_txt)
     if "documento" not in auto:
         for m in re.finditer(r"CPF\s*(?:n[º°o.]*)?\s*:?\s*(\d{3}\.\d{3}\.\d{3}-\d{2})", tudo_txt):

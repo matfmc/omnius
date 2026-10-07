@@ -197,3 +197,9 @@ def test_valor_multa_e_o_original_lavrado():
           "3.3. Valor do auto lavrado\nR$ 2.000,00 (convalidado pelo saneador)")
     p = Pacote(processo="1", texto="", pecas=[Peca(0, "1", "Parecer 1", "parecer", "O valor total da multa indicada foi de R$ 1.000,00.\n" + rc)])
     assert pistas.extrair("X", p, []).auto.valor_multa == 1000.0
+
+
+def test_autuado_pelo_memorando():
+    p = Pacote(processo="1", texto="", pecas=[Peca(0, "1", "Memorando 1", "digitalizacao",
+               "Encaminhamos o auto de infração 012481-A, tendo como autuado o Sr. Jelson Accadrolli, para julgamento.")])
+    assert pistas.extrair("012481-A", p, []).auto.autuado == "Jelson Accadrolli"
