@@ -1,8 +1,11 @@
-"""Esquema do dataset do Omnius: um registro por auto, com os nomes de coluna da
-vw_auto_completo do GAIJUL, para comparar e, no futuro, corrigir o GAIJUL.
+"""Esquema do dataset do Omnius: espelho das tabelas do GAIJUL (auto_infracao,
+termo e julgamento), sem campos novos, para comparar e um dia corrigir o GAIJUL.
 
-Vale para o gabarito (feito à mão/Claude Code) e para a saída da extração
-(regex + LLM). Cada campo preenchido traz a evidência: documento SEI e trecho.
+Ficam de fora só os campos de sistema (ids, *_norm, auditoria, remoção,
+carga_parcial) e os derivados (ano, busca_norm). A UC vai pelo nome (casado
+depois com a tabela unidades). O que o SEI informa e não cabe em campo do GAIJUL
+vai para `extras`. Vale para o gabarito e para a extração (regex + LLM); cada
+valor preenchido traz a evidência: documento SEI e trecho.
 """
 from __future__ import annotations
 
@@ -10,14 +13,16 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-# Vocabulário do GAIJUL (julgamento.resultado e situacao_embargo/apreensao).
+# Vocabulário atual do GAIJUL. Resultado novo é permitido quando nenhum descreve o
+# caso (padronização depois); os marcadores EM JULGAMENTO e DECISÃO RECORRIDA não se usam.
 RESULTADOS = [
     "HOMOLOGADO", "HOMOLOGADO PARCIALMENTE", "PRESCRITO", "ANULADO", "CANCELADO",
-    "ADESÃO À SOLUÇÃO LEGAL", "DECISÃO RECORRIDA", "EM JULGAMENTO", "CONCILIAÇÃO FRUTÍFERA",
-    "CONCILIAÇÃO INFRUTÍFERA", "DESERTA", "EXTINÇÃO DE PUNIBILIDADE",
-    "MULTA CONVERTIDA EM ADVERTÊNCIA", "AUTO SUBSTITUÍDO", "JULGAMENTOS ANULADOS",
-    "ADVERTÊNCIA", "SUSPENSO", "SUSPENSO POR DECISÃO JUDICIAL", "RECURSO INADMITIDO",
+    "ADESÃO À SOLUÇÃO LEGAL", "CONCILIAÇÃO FRUTÍFERA", "CONCILIAÇÃO INFRUTÍFERA", "DESERTA",
+    "EXTINÇÃO DE PUNIBILIDADE", "MULTA CONVERTIDA EM ADVERTÊNCIA", "AUTO SUBSTITUÍDO",
+    "JULGAMENTOS ANULADOS", "ADVERTÊNCIA", "SUSPENSO", "SUSPENSO POR DECISÃO JUDICIAL",
+    "RECURSO INADMITIDO",
 ]
+MARCADORES = ["EM JULGAMENTO", "DECISÃO RECORRIDA"]
 SITUACOES_MEDIDA = ["LEVANTADO", "MANTIDO", "CANCELADO", "SUSPENSO", "REVOGADO", "ANULADO",
                     "DESEMBARGADO"]
 # Lista fixa do editor do GAIJUL (modules/editor.py, UNIDADES_JULGADORAS).
@@ -25,78 +30,97 @@ UNIDADES_JULGADORAS = {
     1: ["GR1", "GR2", "GR3", "GR4", "GR5", "EJUNI"],
     2: ["Presidência do ICMBio", "Diretoria de Criação e Manejo de Unidades de Conservação"],
 }
+TIPOS_DOCUMENTO = ["CPF", "CNPJ", "PASSAPORTE", "RNM", "DOC_ESTRANGEIRO", "RG", "CNH",
+                   "TITULO_ELEITOR", "CERTIDAO_NASCIMENTO", "OUTRO", "NAO_INFORMADO"]
+TIPOS_TERMO = ["EMBARGO", "APREENSAO", "DEMOLICAO", "FISCALIZACAO", "DESTRUICAO", "GUARDA", "MULTA"]
 
 Data = str  # AAAA-MM-DD
 
 
-class Campos(BaseModel):
-    """Colunas da vw_auto_completo que o SEI pode informar. Nulo = não encontrado."""
-
+class _Base(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    # Auto de infração
+
+class Auto(_Base):
+    """Colunas de negócio de fiscalizacao.auto_infracao. Nulo = não encontrado."""
+
     numero_ai: str | None = None
-    serie: str | None = None
+    serie: str | None = Field(None, description="Uma letra")
+    origem: Literal["ELETRONICO", "PAPEL"] | None = None
+    conhecimento_autoria: Literal["CONHECIDA", "DESCONHECIDA"] | None = None
     autuado: str | None = None
-    tipo_documento: Literal["CPF", "CNPJ", "RG", "RNM", "PASSAPORTE", "TITULO_ELEITOR",
-                            "CERTIDAO_NASCIMENTO", "DOC_ESTRANGEIRO", "OUTRO",
-                            "NAO_INFORMADO"] | None = None
+    alcunha: str | None = Field(None, description="Apelido/nome conhecido, se diferente do nome")
+    tipo_documento: Literal[tuple(TIPOS_DOCUMENTO)] | None = None  # type: ignore[valid-type]
     documento: str | None = Field(None, description="CPF/CNPJ só com dígitos")
+    indicador_estrangeiro: bool | None = None
+    tipo: str | None = Field(None, description="Tipo do auto como no GAIJUL, ex.: 'Multa Simples/Apreensão'")
+    valor_multa: float | None = Field(None, description="Valor lavrado")
     data_lavratura: Data | None = None
-    valor_multa: float | None = None
-    artigo_1: str | None = Field(None, description="Enquadramento principal no Decreto 6.514/2008, ex.: 'ART-91'")
+    artigo_1: str | None = Field(None, description="Decreto 6.514/2008, formato 'ART-91'")
     artigo_2: str | None = None
-    nome_uc: str | None = None
-    processo: str | None = Field(None, description="Só dígitos")
+    tipo_infracao: str | None = Field(None, description="Seção do Decreto, ex.: 'Das Infrações Contra a Fauna'")
+    desc_ai: str | None = Field(None, description="Descrição da infração, como no auto")
+    desc_sancao: str | None = Field(None, description="Descrição das sanções/bens, como no auto")
+    nome_uc: str | None = Field(None, description="Nome da UC por extenso; casado depois com unidades.nome")
+    municipio: str | None = None
+    uf: str | None = None
+    area_marinha: bool | None = None
+    ordem_fisc: str | None = Field(None, description="Ordem de fiscalização")
+    processo: str | None = Field(None, description="Processo SEI, só dígitos")
+    processos_adicionais: list[str] | None = Field(None, description="Outros processos do mesmo auto, só dígitos")
+    reincidente: bool | None = None
+    observacao: str | None = None
     embargo: bool | None = None
     apreensao: bool | None = None
     demolicao: bool | None = None
     destruicao: bool | None = None
     guarda: bool | None = None
     multa: bool | None = None
-
-    # Julgamento de 1ª instância
-    julgamento_1a: str | None = Field(None, description="Um de RESULTADOS")
-    data_julg_1a: Data | None = None
-    unidade_julg_1a: str | None = None
-    artigo_1_julg_1a: str | None = None
-    artigo_2_julg_1a: str | None = None
-    valor_multa_julg_1a: float | None = None
-    sit_embargo_1a: str | None = Field(None, description="Um de SITUACOES_MEDIDA")
-    sit_apreensao_1a: str | None = None
-    processo_decisao_1a: str | None = None
-
-    # Julgamento de 2ª instância
-    julgamento_2a: str | None = None
-    data_julg_2a: Data | None = None
-    unidade_julg_2a: str | None = None
-    artigo_1_julg_2a: str | None = None
-    artigo_2_julg_2a: str | None = None
-    valor_multa_julg_2a: float | None = None
-    sit_embargo_2a: str | None = None
-    sit_apreensao_2a: str | None = None
-    processo_decisao_2a: str | None = None
-
-    # Prescrição (evento do auto)
+    segredo_justica: bool | None = Field(None, description="Processo restrito ou sigiloso")
     prescrito: bool | None = None
     data_decisao_prescricao: Data | None = None
-    numero_decisao_prescricao: str | None = Field(None, description="Nº do documento SEI")
-
-    # Além do GAIJUL: de onde saiu cada decisão e o fim do processo
-    sei_julg_1a: str | None = Field(None, description="Nº SEI do documento da decisão de 1ª")
-    sei_julg_2a: str | None = None
-    data_transito_julgado: Data | None = None
+    numero_decisao_prescricao: str | None = Field(None, description="Nº do DOCUMENTO SEI da decisão de prescrição")
 
 
-EXTRAS = {"sei_julg_1a", "sei_julg_2a", "data_transito_julgado"}
-# Campos que existem na vw_auto_completo, na ordem do esquema.
-COLUNAS_GAIJUL = [c for c in Campos.model_fields if c not in EXTRAS]
+class Termo(_Base):
+    """Linha de fiscalizacao.termo."""
+
+    tipo_termo: Literal[tuple(TIPOS_TERMO)]  # type: ignore[valid-type]
+    codigo: str
+    emitido_em: Data | None = None
 
 
-class Evidencia(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class Julgamento(_Base):
+    """Linha de fiscalizacao.julgamento: uma por instância."""
 
-    campo: str
+    instancia: Literal[1, 2]
+    data_julgamento: Data | None = None
+    resultado: str = Field(description="Um de RESULTADOS ou, se nenhum servir, categoria nova")
+    observacao: str | None = Field(None, description="Nº SEI da decisão e o dispositivo, resumido")
+    unidade_julgamento: str | None = None
+    artigo_1: str | None = Field(None, description="Só se a decisão mudou o enquadramento")
+    artigo_2: str | None = None
+    mudanca_enquadramento: str | None = Field(None, description="Justificativa do reenquadramento")
+    situacao_embargo: str | None = Field(None, description="Um de SITUACOES_MEDIDA")
+    situacao_apreensao: str | None = None
+    valor_multa: float | None = Field(None, description="Só se a decisão fixou valor diferente do lavrado")
+    processo_decisao: str | None = Field(None, description="Fica nulo: o processo já está em auto.processo")
+
+
+class Extra(_Base):
+    """Informação do SEI que não cabe em campo do GAIJUL."""
+
+    assunto: Literal["transito_em_julgado", "conciliacao", "adesao_conversao", "pagamento",
+                     "acao_judicial", "reconsideracao", "recurso", "divergencia_documentos",
+                     "outro"]
+    descricao: str
+    data: Data | None = None
+    sei: str | None = None
+
+
+class Evidencia(_Base):
+    campo: str = Field(description="Caminho: 'auto.valor_multa', 'termos[0]', "
+                                   "'julgamentos[0].resultado', 'extras[0]'")
     sei: str | None = Field(None, description="Nº SEI do documento")
     titulo: str | None = None
     pagina: int | None = Field(None, description="Página, quando o documento é PDF")
@@ -104,14 +128,30 @@ class Evidencia(BaseModel):
     confianca: Literal["alta", "media", "baixa"] = "alta"
 
 
-class Registro(BaseModel):
-    """Um auto: os campos, as evidências e o que ficou em aberto."""
-
-    model_config = ConfigDict(extra="forbid")
+class Registro(_Base):
+    """Um auto: os dados no formato do GAIJUL, os extras e as evidências."""
 
     chave_ai: str
     processo_pesquisado: str
-    campos: Campos
+    auto: Auto
+    termos: list[Termo] = []
+    julgamentos: list[Julgamento] = []
+    extras: list[Extra] = []
     evidencias: list[Evidencia] = []
     observacoes: str = ""
     fontes_lidas: list[str] = Field([], description="Nº SEI dos documentos lidos")
+
+
+COLUNAS_AUTO = list(Auto.model_fields)
+COLUNAS_JULGAMENTO = [c for c in Julgamento.model_fields if c != "instancia"]
+
+
+def caminhos_preenchidos(reg: Registro) -> set[str]:
+    """Os caminhos que exigem evidência (todo valor preenchido)."""
+    caminhos = {f"auto.{k}" for k, v in reg.auto.model_dump().items() if v not in (None, [])}
+    caminhos |= {f"termos[{i}]" for i in range(len(reg.termos))}
+    caminhos |= {f"extras[{i}]" for i in range(len(reg.extras))}
+    for i, j in enumerate(reg.julgamentos):
+        caminhos |= {f"julgamentos[{i}].{k}" for k, v in j.model_dump().items()
+                     if v is not None and k != "instancia"}
+    return caminhos

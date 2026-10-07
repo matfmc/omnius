@@ -8,7 +8,7 @@ from decimal import Decimal
 import psycopg
 from psycopg.rows import dict_row
 
-from .esquema import COLUNAS_GAIJUL
+from .esquema import COLUNAS_AUTO, COLUNAS_JULGAMENTO
 
 # Processo principal dos autos ativos, só dígitos. Processo restrito ou sigiloso
 # fica de fora: está indisponível para consulta (ver auto_infracao.segredo_justica).
@@ -67,10 +67,25 @@ def _simples(valor):
 
 
 def exportar(dsn: str, chaves: list[str]) -> list[dict]:
-    """Os autos na forma do dataset: chave_ai, auto_id e as colunas de Campos,
-    tiradas da vw_auto_completo."""
-    sql = (f"SELECT auto_id, chave_ai, {', '.join(COLUNAS_GAIJUL)} "
-           "FROM fiscalizacao.vw_auto_completo WHERE chave_ai = ANY(%s) ORDER BY chave_ai")
+    """Os autos na forma do dataset (esquema.Registro): auto, termos e julgamentos,
+    com chave_ai e auto_id para casar."""
+    colunas = ", ".join("u.nome AS nome_uc" if c == "nome_uc" else f"a.{c}" for c in COLUNAS_AUTO)
+    sql_autos = (f"SELECT a.auto_id, a.chave_ai, {colunas} FROM fiscalizacao.auto_infracao a "
+                 "LEFT JOIN fiscalizacao.unidades u USING (uc_id) WHERE a.chave_ai = ANY(%s) ORDER BY a.chave_ai")
+    sql_termos = ("SELECT a.chave_ai, t.tipo_termo, t.codigo, t.emitido_em FROM fiscalizacao.termo t "
+                  "JOIN fiscalizacao.auto_infracao a USING (auto_id) WHERE a.chave_ai = ANY(%s) "
+                  "ORDER BY t.tipo_termo, t.codigo")
+    sql_julg = (f"SELECT a.chave_ai, j.instancia, {', '.join('j.' + c for c in COLUNAS_JULGAMENTO)} "
+                "FROM fiscalizacao.julgamento j JOIN fiscalizacao.auto_infracao a USING (auto_id) "
+                "WHERE a.chave_ai = ANY(%s) ORDER BY j.instancia")
     with _conectar(dsn) as con:
         con.row_factory = dict_row
-        return [{k: _simples(v) for k, v in linha.items()} for linha in con.execute(sql, (chaves,))]
+        autos = {l["chave_ai"]: {"chave_ai": l["chave_ai"], "auto_id": l["auto_id"],
+                                 "auto": {c: _simples(l[c]) for c in COLUNAS_AUTO},
+                                 "termos": [], "julgamentos": []}
+                 for l in con.execute(sql_autos, (chaves,))}
+        for l in con.execute(sql_termos, (chaves,)):
+            autos[l.pop("chave_ai")]["termos"].append({k: _simples(v) for k, v in l.items()})
+        for l in con.execute(sql_julg, (chaves,)):
+            autos[l.pop("chave_ai")]["julgamentos"].append({k: _simples(v) for k, v in l.items()})
+    return list(autos.values())

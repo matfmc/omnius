@@ -12,45 +12,48 @@ import json
 from pathlib import Path
 
 from .comparar import comparar
-from .esquema import EXTRAS, Registro
+from .esquema import Registro
 from .sei import formatar_processo
 
 ROTULOS = {
-    "numero_ai": "Número do AI", "serie": "Série", "autuado": "Autuado",
+    # auto_infracao
+    "numero_ai": "Número do AI", "serie": "Série", "origem": "Origem",
+    "conhecimento_autoria": "Autoria", "autuado": "Autuado", "alcunha": "Apelido",
     "tipo_documento": "Tipo de documento", "documento": "CPF/CNPJ",
-    "data_lavratura": "Data da lavratura", "valor_multa": "Valor da multa (lavrado)",
-    "artigo_1": "Artigo principal", "artigo_2": "Artigo subsidiário", "nome_uc": "UC",
-    "processo": "Processo", "embargo": "Embargo", "apreensao": "Apreensão",
+    "indicador_estrangeiro": "Estrangeiro", "tipo": "Tipo do auto",
+    "valor_multa": "Valor da multa", "data_lavratura": "Data da lavratura",
+    "artigo_1": "Artigo principal", "artigo_2": "Artigo subsidiário",
+    "tipo_infracao": "Tipo de infração", "desc_ai": "Descrição da infração",
+    "desc_sancao": "Descrição da sanção", "nome_uc": "UC", "municipio": "Município", "uf": "UF",
+    "area_marinha": "Área marinha", "ordem_fisc": "Ordem de fiscalização", "processo": "Processo",
+    "processos_adicionais": "Processos adicionais", "reincidente": "Reincidente",
+    "observacao": "Observação", "embargo": "Embargo", "apreensao": "Apreensão",
     "demolicao": "Demolição", "destruicao": "Destruição", "guarda": "Guarda", "multa": "Multa",
-    "julgamento_1a": "Resultado", "data_julg_1a": "Data", "unidade_julg_1a": "Unidade julgadora",
-    "artigo_1_julg_1a": "Artigo principal fixado", "artigo_2_julg_1a": "Artigo subsidiário fixado",
-    "valor_multa_julg_1a": "Multa fixada", "sit_embargo_1a": "Embargo na decisão",
-    "sit_apreensao_1a": "Apreensão na decisão", "processo_decisao_1a": "Processo da decisão",
-    "sei_julg_1a": "Documento SEI da decisão",
-    "julgamento_2a": "Resultado", "data_julg_2a": "Data", "unidade_julg_2a": "Unidade julgadora",
-    "artigo_1_julg_2a": "Artigo principal fixado", "artigo_2_julg_2a": "Artigo subsidiário fixado",
-    "valor_multa_julg_2a": "Multa fixada", "sit_embargo_2a": "Embargo na decisão",
-    "sit_apreensao_2a": "Apreensão na decisão", "processo_decisao_2a": "Processo da decisão",
-    "sei_julg_2a": "Documento SEI da decisão",
-    "prescrito": "Prescrito", "data_decisao_prescricao": "Data da decisão de prescrição",
+    "segredo_justica": "Restrito/sigiloso", "prescrito": "Prescrito",
+    "data_decisao_prescricao": "Data da decisão de prescrição",
     "numero_decisao_prescricao": "Documento SEI da prescrição",
-    "data_transito_julgado": "Trânsito em julgado",
+    # julgamento
+    "data_julgamento": "Data", "resultado": "Resultado", "unidade_julgamento": "Unidade julgadora",
+    "mudanca_enquadramento": "Mudança de enquadramento", "situacao_embargo": "Embargo na decisão",
+    "situacao_apreensao": "Apreensão na decisão", "processo_decisao": "Processo da decisão",
+    # extras
+    "transito_em_julgado": "Trânsito em julgado", "conciliacao": "Conciliação",
+    "adesao_conversao": "Adesão / conversão", "pagamento": "Pagamento",
+    "acao_judicial": "Ação judicial", "reconsideracao": "Reconsideração", "recurso": "Recurso",
+    "divergencia_documentos": "Divergência entre documentos", "outro": "Outro",
 }
 GRUPOS = [
-    ("Auto de infração", ["numero_ai", "serie", "autuado", "tipo_documento", "documento",
-                          "data_lavratura", "valor_multa", "artigo_1", "artigo_2", "nome_uc",
-                          "processo", "embargo", "apreensao", "demolicao", "destruicao",
-                          "guarda", "multa"]),
-    ("Julgamento de 1ª instância", [c for c in ROTULOS if c.endswith("_1a")]),
-    ("Julgamento de 2ª instância", [c for c in ROTULOS if c.endswith("_2a")]),
-    ("Prescrição e trânsito", ["prescrito", "data_decisao_prescricao",
-                               "numero_decisao_prescricao", "data_transito_julgado"]),
+    ("auto", "Auto de infração"),
+    ("termos", "Termos"),
+    ("julgamento_1", "Julgamento de 1ª instância"),
+    ("julgamento_2", "Julgamento de 2ª instância"),
+    ("extras", "Informações extras (sem campo no GAIJUL)"),
 ]
 # Campos que mais pesam na ordem de prioridade da conferência.
-CHAVE = {"julgamento_1a", "data_julg_1a", "julgamento_2a", "data_julg_2a", "valor_multa",
-         "valor_multa_julg_1a", "valor_multa_julg_2a", "prescrito", "embargo", "guarda",
-         "numero_ai", "autuado", "nome_uc"}
+CHAVE = {"resultado", "data_julgamento", "valor_multa", "prescrito", "embargo", "guarda",
+         "numero_ai", "autuado", "nome_uc", "codigo"}
 PESO = {"diverge": 3, "so_gaijul": 2, "so_sei": 1, "marcador": 1}
+NOMES_GRUPO = dict(GRUPOS)
 
 
 def _documentos(pasta: Path) -> dict[str, dict]:
@@ -89,20 +92,15 @@ def montar(amostra: list[dict], gaijul: dict[str, dict], pasta_gabarito: Path,
                 "sei": e.sei, "titulo": e.titulo or (d or {}).get("titulo"), "pagina": e.pagina,
                 "trecho": e.trecho, "confianca": e.confianca, "link": link})
 
-        linhas = [l | {"evidencias": evid.get(l["campo"], [])} for l in comparar(reg, gaijul.get(chave, {}))]
-        campos = reg.campos.model_dump()
-        for campo in sorted(EXTRAS):
-            if campos.get(campo) is not None:
-                linhas.append({"chave_ai": chave, "campo": campo, "gaijul": None, "sei": campos[campo],
-                               "situacao": "extra", "evidencias": evid.get(campo, [])})
-        for l in linhas:
-            l.pop("chave_ai", None)
-            for k in ("sei_documento", "trecho", "confianca"):
-                l.pop(k, None)
+        linhas = []
+        for l in comparar(reg, gaijul.get(chave, {})):
+            if l["situacao"] == "vazio":
+                continue
+            l["rotulo"] = l["rotulo"] or ROTULOS.get(l["campo"], l["campo"])
+            l["evidencias"] = evid.get(l["caminho"], []) if l["caminho"] else []
+            linhas.append(l)
         prioridade = sum(PESO.get(l["situacao"], 0) * (2 if l["campo"] in CHAVE else 1) for l in linhas)
-        motivo = [ROTULOS.get(l["campo"], l["campo"]) + (" (1ª)" if l["campo"].endswith("_1a") else
-                                                         " (2ª)" if l["campo"].endswith("_2a") else "")
-                  for l in linhas if l["situacao"] == "diverge"]
+        motivo = [f"{l['rotulo']} ({NOMES_GRUPO[l['grupo']]})" for l in linhas if l["situacao"] == "diverge"]
         autos.append(base | {"sem_gabarito": False, "linhas": linhas, "prioridade": prioridade,
                              "divergencias": motivo, "observacoes": reg.observacoes,
                              "fontes": reg.fontes_lidas})
@@ -171,6 +169,7 @@ section.detalhe { padding: 16px 20px 60px; min-width: 0; }
   color: var(--suave); white-space: nowrap; }
 .s-igual { color: var(--igual); } .s-diverge { color: var(--diverge); } .s-so_sei { color: var(--so-sei); }
 .s-so_gaijul { color: var(--so-gaijul); } .s-marcador { color: var(--marcador); } .s-extra { color: var(--extra); }
+.s-texto { color: var(--suave); }
 .badge { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 10px; border: 1px solid currentColor; white-space: nowrap; }
 table { width: 100%; border-collapse: collapse; background: var(--painel); border: 1px solid var(--linha); border-radius: 8px; overflow: hidden; }
 th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--linha); }
@@ -234,10 +233,10 @@ h4 { margin: 18px 0 8px; font-size: 14px; }
 <script>
 "use strict";
 const D = JSON.parse(document.getElementById("dados").textContent);
-const CHAVE_LOCAL = "omnius-conferencia-v1";
+const CHAVE_LOCAL = "omnius-conferencia-v2";
 const CONFERIR = new Set(["diverge", "so_sei", "so_gaijul", "marcador", "extra"]);
 const NOMES = { igual: "igual", diverge: "diverge", so_sei: "só no SEI", so_gaijul: "só no GAIJUL",
-  marcador: "marcador no GAIJUL", vazio: "vazio", extra: "campo novo" };
+  marcador: "marcador no GAIJUL", texto: "texto livre", extra: "extra" };
 const OPCOES = [["sei", "SEI certo"], ["gaijul", "GAIJUL certo"], ["nenhum", "os dois errados"], ["nao_sei", "não sei"]];
 
 let respostas = {};
@@ -258,7 +257,8 @@ function h(tag, attrs, ...filhos) {
 
 const MOEDA = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 function formatar(campo, v) {
-  if (v === null || v === undefined || v === "") return null;
+  if (v === null || v === undefined || v === "" || (Array.isArray(v) && !v.length)) return null;
+  if (Array.isArray(v)) return v.join(", ");
   if (typeof v === "boolean") return v ? "Sim" : "Não";
   if (typeof v === "number" && (campo.includes("valor") || campo.includes("multa_julg"))) return MOEDA.format(v);
   if (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v)) return v.split("-").reverse().join("/");
@@ -266,7 +266,7 @@ function formatar(campo, v) {
 }
 
 function linhasConferir(auto) { return auto.linhas.filter(l => CONFERIR.has(l.situacao)); }
-function conferidas(auto) { return linhasConferir(auto).filter(l => (respostas[auto.chave_ai + "|" + l.campo] || {}).av).length; }
+function conferidas(auto) { return linhasConferir(auto).filter(l => (respostas[auto.chave_ai + "|" + l.id] || {}).av).length; }
 
 let atual = null;
 
@@ -303,7 +303,7 @@ function desenharLista() {
 }
 
 function avaliacao(auto, l) {
-  const k = auto.chave_ai + "|" + l.campo;
+  const k = auto.chave_ai + "|" + l.id;
   const r = respostas[k] || {};
   const botoes = OPCOES.filter(([v]) => l.situacao !== "extra" || v === "sei" || v === "nao_sei" || v === "nenhum")
     .map(([v, rot]) => h("button", { class: r.av === v ? "on-" + v : "", title: rot,
@@ -342,12 +342,11 @@ function desenharDetalhe() {
     alvo.append(h("div", { class: "caixa" }, h("h3", {}, "Observações do gabarito"), h("div", { class: "obs" }, a.observacoes)));
   if (a.sem_gabarito) return;
 
-  const legenda = h("div", { class: "legenda" }, Object.entries(NOMES).filter(([k]) => k !== "vazio")
+  const legenda = h("div", { class: "legenda" }, Object.entries(NOMES)
     .map(([k, v]) => h("span", { class: "badge s-" + k }, v)));
   alvo.append(legenda);
-  const porCampo = Object.fromEntries(a.linhas.map(l => [l.campo, l]));
-  for (const [titulo, campos] of D.grupos) {
-    const linhas = campos.map(c => porCampo[c]).filter(l => l && l.situacao !== "vazio" && (mostrarIguais || l.situacao !== "igual"));
+  for (const [grupo, titulo] of D.grupos) {
+    const linhas = a.linhas.filter(l => l.grupo === grupo && (mostrarIguais || l.situacao !== "igual"));
     if (!linhas.length) continue;
     alvo.append(h("h4", {}, titulo));
     alvo.append(h("table", {},
@@ -356,7 +355,7 @@ function desenharDetalhe() {
       h("tbody", {}, linhas.map(l => {
         const s = formatar(l.campo, l.sei), g = formatar(l.campo, l.gaijul);
         return h("tr", { class: l.situacao },
-          h("td", { class: "campo" }, D.rotulos[l.campo] || l.campo),
+          h("td", { class: "campo" }, l.rotulo),
           h("td", { class: "valor" + (s ? "" : " vazio") }, s || "—"),
           h("td", { class: "valor" + (g ? "" : " vazio") }, g || "—"),
           h("td", {}, h("span", { class: "badge s-" + l.situacao }, NOMES[l.situacao])),
@@ -382,16 +381,16 @@ function atualizarProgresso() {
 
 function csv(v) { const s = v == null ? "" : String(v); return /[;"\n]/.test(s) ? '"' + s.replaceAll('"', '""') + '"' : s; }
 document.getElementById("exportar").addEventListener("click", () => {
-  const cab = ["chave_ai", "processo", "campo", "sei", "gaijul", "situacao", "avaliacao", "comentario", "em"];
+  const cab = ["chave_ai", "processo", "id", "rotulo", "sei", "gaijul", "situacao", "avaliacao", "comentario", "em"];
   const linhas = [cab.join(";")];
   for (const a of D.autos) {
     for (const l of a.linhas) {
-      const r = respostas[a.chave_ai + "|" + l.campo];
+      const r = respostas[a.chave_ai + "|" + l.id];
       if (!r || (!r.av && !r.nota)) continue;
-      linhas.push([a.chave_ai, a.processo, l.campo, l.sei, l.gaijul, l.situacao, r.av || "", r.nota || "", r.em || ""].map(csv).join(";"));
+      linhas.push([a.chave_ai, a.processo, l.id, l.rotulo, l.sei, l.gaijul, l.situacao, r.av || "", r.nota || "", r.em || ""].map(csv).join(";"));
     }
     const g = respostas[a.chave_ai + "|_auto"];
-    if (g && g.nota) linhas.push([a.chave_ai, a.processo, "_auto", "", "", "", "", g.nota, g.em || ""].map(csv).join(";"));
+    if (g && g.nota) linhas.push([a.chave_ai, a.processo, "_auto", "", "", "", "", "", g.nota, g.em || ""].map(csv).join(";"));
   }
   const blob = new Blob(["﻿" + linhas.join("\n")], { type: "text/csv;charset=utf-8" });
   const link = h("a", { href: URL.createObjectURL(blob), download: "conferencia-respostas.csv" });
