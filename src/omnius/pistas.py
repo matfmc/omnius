@@ -757,7 +757,7 @@ def extrair(chave_ai: str, pacote: Pacote, arvore: list[dict]) -> Registro:
     # completo conferido com o mascarado, data por "Em dd/mm/aaaa, o senhor X foi autuado".
     tudo_txt = "\n".join(p.texto for p in pacote.pecas).replace("\u200b", "")
     if "autuado" not in auto and "conhecimento_autoria" not in auto and \
-            re.search(r"autor (nao identificado|desconhecido)", normalizar(tudo_txt)):
+            re.search(r"\bautor (nao identificado|desconhecido)\b", normalizar(tudo_txt)):
         auto["conhecimento_autoria"], auto["tipo_documento"] = "DESCONHECIDA", "NAO_INFORMADO"
         evid("auto.conhecimento_autoria", None, "texto", "autor não identificado/desconhecido")
         evid("auto.tipo_documento", None, "texto", "autor não identificado/desconhecido")
@@ -866,8 +866,8 @@ def _julgamento(p, instancia: int, auto: dict, valor_julgado: dict, do_resumo: d
     if mudou_valor and resultado in ("HOMOLOGADO PARCIALMENTE", "HOMOLOGADO MAJORADO"):
         conf_r = "alta"  # "Valor do auto julgado" do Resumo contra o lavrado: confirmado nas leituras
     # Trecho da evidência: o dispositivo ("DECIDO ..."), não um pedaço qualquer do fim.
-    marcas = list(re.finditer(r"(?:D\s?E\s?C\s?I\s?D\s?O|DECIDE-SE|DECIDIMOS|PARTE DISPOSITIVA|"
-                              r"ANTE O EXPOSTO|DIANTE DO EXPOSTO|PELO EXPOSTO)", texto, re.I))
+    marcas = list(re.finditer(r"\b(?:D\s?E\s?C\s?I\s?D\s?O|DECIDE-SE|DECIDIMOS|PARTE DISPOSITIVA|"
+                              r"ANTE O EXPOSTO|DIANTE DO EXPOSTO|PELO EXPOSTO)\b", texto, re.I))
     trecho_r = texto[marcas[-1].start():] if marcas and len(texto) - marcas[-1].start() > 40 else texto[-1500:]
     evid(f"julgamentos[{idx}].resultado", p.sei, p.titulo, re.sub(r"\s+", " ", trecho_r)[:300], conf_r)
     evid(f"julgamentos[{idx}].observacao", p.sei, p.titulo, p.titulo)
