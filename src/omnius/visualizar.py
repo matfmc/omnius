@@ -361,6 +361,7 @@ _HTML = r"""<!doctype html>
   --conflito:#fbe0e0;--conflito-i:#c62828;
   --e-igual:#dff3e4;--e-diverge:#fadcdc;--e-so-coletado:#dbe9fc;--e-so-gaijul:#efefec;--e-texto:#ece4f8;--e-marcador:#f6efd9;--e-nao-coletado:transparent;
   --e-igual-f:#2e8b4f;--e-diverge-f:#d23c3c;--e-so-coletado-f:#2f6fd6;--e-so-gaijul-f:#9a9a94;--e-texto-f:#7b5cc4;--e-marcador-f:#b08a1e;--e-nao-coletado-f:#c9c8c2;
+  --vz1:#f1f0ec;--vz2:#e4e3dd;
   --ok:#2e9d58;--ressalva:#e0a21b;--falha:#d64545;--pend:#cfcec8;--na:#ecebe6;
   --dica:#232320;--dica-t:#f4f4f0;--realce:#2f6fd6;
 }
@@ -370,6 +371,7 @@ _HTML = r"""<!doctype html>
   --conflito:#3f1b1b;--conflito-i:#ff7b7b;
   --e-igual:#163322;--e-diverge:#431c1c;--e-so-coletado:#16294a;--e-so-gaijul:#262624;--e-texto:#2c2340;--e-marcador:#3a321a;
   --e-igual-f:#5fd17f;--e-diverge-f:#ff7b7b;--e-so-coletado-f:#7aa7ff;--e-so-gaijul-f:#77766f;--e-texto-f:#b59cf0;--e-marcador-f:#e8c34a;--e-nao-coletado-f:#4a4945;
+  --vz1:#1d1d1b;--vz2:#2a2a27;
   --ok:#4cc27a;--ressalva:#f0b73a;--falha:#ff6b6b;--pend:#4a4945;--na:#2b2b28;
   --dica:#f1f0ea;--dica-t:#1d1d1b;--realce:#7aa7ff;}}
 *{box-sizing:border-box}
@@ -405,6 +407,12 @@ button.liga{border-color:var(--realce);color:var(--realce);font-weight:600}
 .linha2{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
 .legenda{display:flex;flex-wrap:wrap;gap:5px 8px;font-size:12px}
 .legenda span{display:inline-flex;gap:4px;align-items:center;padding:2px 8px;border-radius:10px}
+.legenda .fl{cursor:pointer;border:1px solid transparent}
+.legenda .fl:hover{border-color:var(--suave)}
+.legenda .fl.sel{border-color:var(--texto);outline:2px solid var(--realce);outline-offset:1px}
+#tabela td.vz{background:repeating-linear-gradient(135deg,var(--vz1) 0 6px,var(--vz2) 6px 12px)}
+.amostra-vz{display:inline-block;width:14px;height:10px;border-radius:2px;
+  background:repeating-linear-gradient(135deg,var(--vz1) 0 3px,var(--vz2) 3px 6px)}
 .grupos label{font-size:12px;margin-right:8px;white-space:nowrap}
 /* encontros */
 #encontros{display:none;max-height:42vh;overflow:auto;border:1px solid var(--borda);border-radius:8px;background:var(--painel)}
@@ -521,7 +529,7 @@ const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } 
 const grupos = [...new Set(C.map(c => c.grupo))];
 let visiveis = new Set(ler('omnius-painel-grupos', grupos).filter(g => grupos.includes(g)));
 let comparar = ler('omnius-painel-comparar', true);
-let filtradas = L, fixada = false, filtroEtapa = null, filtroEnc = null;
+let filtroLeg = null, filtradas = L, fixada = false, filtroEtapa = null, filtroEnc = null;
 const iCol = id => C.findIndex(c => c.id === id);
 const iJ1 = iCol('j1.resultado'), iJ2 = iCol('j2.resultado');
 const nivel = (l, i) => l[4][2 * i], enc = (l, i) => l[4][2 * i + 1];
@@ -568,10 +576,22 @@ function desenharLegenda() {
   btn.classList.toggle('liga', comparar);
   document.getElementById('verEncontros').style.display = comparar ? '' : 'none';
   if (!comparar) document.getElementById('encontros').classList.remove('aberto');
-  const conf = `<span><b class="i-a">✔</b> alta</span><span><b class="i-m">●</b> média</span><span><b class="i-b">▲</b> baixa/deduzido</span><span><b class="i-c">✖</b> conflito</span>`;
+  // Cada etiqueta filtra os autos que têm ao menos uma célula daquele tipo (clique de novo desliga).
+  const chip = (tipo, cod, estilo, corpo) =>
+    `<span class="fl ${filtroLeg && filtroLeg[0] === tipo && filtroLeg[1] === cod ? 'sel' : ''}" data-t="${tipo}" data-c="${cod}" style="${estilo}" title="Filtrar autos com células assim">${corpo}</span>`;
+  const conf = (fundo) => [['a', '✔', 'alta'], ['m', '●', 'média'], ['b', '▲', 'baixa/deduzido'], ['c', '✖', 'conflito']]
+    .map(([c, ic, nome]) => chip('n', c, fundo ? `background:var(--${{a: 'alta', m: 'media', b: 'baixa', c: 'conflito'}[c]})` : '',
+                                 `<b class="i-${c}">${ic}</b> ${nome}`)).join('');
+  const vazio = chip('v', '_', '', '<i class="amostra-vz"></i> vazio');
   document.getElementById('legenda').innerHTML = comparar
-    ? ENC_ORDEM.concat('n').map(e => `<span style="background:var(--e-${ENC_COR[e]});box-shadow:inset 3px 0 var(--e-${ENC_COR[e]}-f)">${ENC[e]}</span>`).join('') + '<span>· ícone = confiança:</span>' + conf
-    : `<span style="background:var(--alta)"><b class="i-a">✔</b> alta</span><span style="background:var(--media)"><b class="i-m">●</b> média</span><span style="background:var(--baixa)"><b class="i-b">▲</b> baixa / deduzido</span><span style="background:var(--conflito)"><b class="i-c">✖</b> conflito</span><span>vazio: não achado</span>`;
+    ? ENC_ORDEM.concat('n').map(e => chip('e', e, `background:var(--e-${ENC_COR[e]});box-shadow:inset 3px 0 var(--e-${ENC_COR[e]}-f)`, ENC[e])).join('') +
+      vazio + '<span>· ícone = confiança:</span>' + conf(false)
+    : conf(true) + vazio;
+  document.querySelectorAll('#legenda .fl').forEach(el => el.onclick = () => {
+    const alvo = [el.dataset.t, el.dataset.c];
+    filtroLeg = filtroLeg && filtroLeg[0] === alvo[0] && filtroLeg[1] === alvo[1] ? null : alvo;
+    desenharLegenda(); filtrar();
+  });
 }
 
 function desenharGrupos() {
@@ -619,6 +639,17 @@ function desenharChips() {
 }
 
 // --- filtro e tabela ---
+function temCelula(l, [tipo, cod]) {
+  const cols = colsAtuais.length ? colsAtuais : C.map((c, i) => [c, i]);
+  for (const [, i] of cols) {
+    const n = nivel(l, i), e = enc(l, i);
+    if (tipo === 'e' && e === cod) return true;
+    if (tipo === 'n' && n === cod) return true;
+    if (tipo === 'v' && n === '_' && (!comparar || e === '_')) return true;
+  }
+  return false;
+}
+
 function filtrar() {
   const q = document.getElementById('busca').value.trim().toLowerCase();
   const fonte = document.getElementById('fonte').value, f = document.getElementById('filtro').value;
@@ -636,6 +667,7 @@ function filtrar() {
     if (f === 'j2' && nivel(l, iJ2) === '_') return false;
     if (filtroEtapa && l[3][filtroEtapa[0]] !== filtroEtapa[1]) return false;
     if (filtroEnc && enc(l, filtroEnc[0]) !== filtroEnc[1]) return false;
+    if (filtroLeg && !temCelula(l, filtroLeg)) return false;
     return true;
   });
   document.getElementById('caixa').scrollTop = 0; desenharChips(); desenhar();
@@ -663,10 +695,10 @@ function linhaHTML(l, idx) {
     const icone = n !== '_' ? `<span class="i i-${n}">${ICONE[n]}</span>` : '';
     const txt = k => det ? esc(v ? v[k] : '') : '…';
     if (!comparar) {
-      if (n === '_') return '<td></td>';
+      if (n === '_') return '<td class="vz"></td>';
       return `<td class="cel n-${n}" data-l="${idx}" data-i="${i}">${icone}<span class="v">${txt(0)}</span></td>`;
     }
-    if (n === '_' && e === '_') return '<td></td>';
+    if (n === '_' && e === '_') return '<td class="vz"></td>';
     let corpo;
     if (e === 'g' || e === 'n' || e === 'k') corpo = `<span class="v so">${txt(3)}</span>`;
     else corpo = `<span class="v">${txt(0)}</span>` + (e === 'd' ? `<span class="gj">${txt(3)}</span>` : '');
@@ -762,6 +794,7 @@ document.getElementById('filtro').onchange = filtrar;
 document.getElementById('comparar').onclick = () => {
   comparar = !comparar; guardar('omnius-painel-comparar', comparar);
   if (!comparar) filtroEnc = null;
+  filtroLeg = null;
   desenharLegenda(); filtrar();
 };
 document.getElementById('verEncontros').onclick = () => {
