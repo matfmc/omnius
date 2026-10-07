@@ -43,7 +43,7 @@ class Arquivo:
     icone: str | None
     selecionado: bool
     motivo: str | None = None  # por que foi baixado
-    status: str | None = None  # ok | casca | sem_texto | restrito | erro
+    status: str | None = None  # ok | casca | sem_texto | restrito | grande | erro
     unidade: str | None = None  # unidade do SEI que conseguiu abrir o documento
     tipo: str | None = None  # html | pdf | outro
     arquivo: str | None = None
@@ -115,23 +115,31 @@ def _casca(html: str) -> bool:
     return 'id="lnkInfraUnidade"' in html or 'id="frmProtocoloPesquisaRapida"' in html
 
 
-def _baixar(cliente: ClienteSEI, a: Arquivo, link: str, pasta: Path) -> None:
-    """Baixa um documento, grava o original e o texto, e preenche o Arquivo."""
+def _baixar(cliente: ClienteSEI, a: Arquivo, link: str, pasta: Path, limite: int | None = None) -> None:
+    """Baixa um documento, grava o original e o texto, e preenche o Arquivo. Com
+    `limite` (bytes), o que passar dele não é baixado: fica com status "grande",
+    para a fase das digitalizações."""
     try:
-        r = cliente.baixar(link)
-        tipo = r.headers.get("content-type", "").lower()
+        if limite:
+            tipo, conteudo, tamanho = cliente.baixar_ate(link, limite)
+            if not conteudo:
+                a.status, a.erro = "grande", f"{tamanho / 2**20:.0f} MB, acima do limite"
+                return
+        else:
+            r = cliente.baixar(link)
+            tipo, conteudo = r.headers.get("content-type", "").lower(), r.content
         base = f"{a.ordem:03d}-{a.sei or a.id_documento}"
         if "pdf" in tipo:
             a.tipo, a.arquivo = "pdf", f"{base}.pdf"
-            (pasta / a.arquivo).write_bytes(r.content)
-            texto, a.paginas, a.caracteres = texto_pdf(r.content)
+            (pasta / a.arquivo).write_bytes(conteudo)
+            texto, a.paginas, a.caracteres = texto_pdf(conteudo)
             a.status = ("ok" if a.caracteres >= MIN_CARACTERES_POR_PAGINA * a.paginas
                         else "sem_texto")
         elif "html" in tipo:
-            html = r.content.decode(CODIFICACAO, errors="replace")
+            html = conteudo.decode(CODIFICACAO, errors="replace")
             a.tipo, a.arquivo = "html", f"{base}.html"
             # Bytes originais: a página declara iso-8859-1 e abre certa no navegador.
-            (pasta / a.arquivo).write_bytes(r.content)
+            (pasta / a.arquivo).write_bytes(conteudo)
             if _casca(html):
                 a.status, texto = "casca", ""
             else:
@@ -141,7 +149,7 @@ def _baixar(cliente: ClienteSEI, a: Arquivo, link: str, pasta: Path) -> None:
         else:
             a.tipo, a.status = "outro", "ok"
             a.arquivo = f"{base}.bin"
-            (pasta / a.arquivo).write_bytes(r.content)
+            (pasta / a.arquivo).write_bytes(conteudo)
             texto = ""
         if texto:
             a.texto = f"{base}.txt"
@@ -153,7 +161,7 @@ def _baixar(cliente: ClienteSEI, a: Arquivo, link: str, pasta: Path) -> None:
 
 def baixar_processo(cliente: ClienteSEI, numero: str, pasta: Path,
                     unidades_extra: list[str] | None = None,
-                    com_digitalizacao: bool = True) -> list[Arquivo]:
+                    com_digitalizacao: bool = True, limite: int | None = None) -> list[Arquivo]:
     """Baixa os documentos selecionados na unidade atual. Os que vierem restritos
     são tentados nas `unidades_extra`, em ordem: o documento restrito só abre nas
     unidades por onde o processo passou. No fim, volta à unidade de origem."""
@@ -176,7 +184,7 @@ def baixar_processo(cliente: ClienteSEI, numero: str, pasta: Path,
                 a.status, a.erro = "erro", "documento sem link de conteúdo"
                 continue
             a.unidade = unidade
-            _baixar(cliente, a, no.src, pasta)
+            _baixar(cliente, a, no.src, pasta, limite)
 
     tentar({d.id: d for d in arv.documentos}, origem)
     try:

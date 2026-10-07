@@ -188,6 +188,32 @@ class ClienteSEI:
         resposta, _ = self._pedir(link)
         return resposta
 
+    def baixar_ate(self, link: str, limite: int) -> tuple[str, bytes, int]:
+        """Baixa o documento só se couber no limite de bytes. Devolve (content-type,
+        conteúdo, tamanho); conteúdo vazio quando passou do limite (o tamanho vem do
+        cabeçalho ou do que já tinha chegado)."""
+        url = urljoin(self.base, link)
+        if self.pausa:
+            time.sleep(self.pausa)
+        with self.http.stream("GET", url) as r:
+            self.requisicoes += 1
+            if r.status_code >= 400:
+                raise ErroSEI(f"HTTP {r.status_code} em {r.url.path}")
+            tipo = r.headers.get("content-type", "").lower()
+            declarado = int(r.headers.get("content-length") or 0)
+            if declarado > limite:
+                return tipo, b"", declarado
+            partes, total = [], 0
+            for pedaco in r.iter_bytes():
+                partes.append(pedaco)
+                total += len(pedaco)
+                if total > limite:
+                    return tipo, b"", total
+            conteudo = b"".join(partes)
+        if "html" in tipo and 'id="frmLogin"' in conteudo[:200_000].decode(CODIFICACAO, "replace"):
+            raise SessaoExpirada("o SEI voltou para a tela de login")
+        return tipo, conteudo, len(conteudo)
+
     def abrir_processo(self, numero: str) -> arvore.Arvore | None:
         """Árvore completa do processo, ou None se a pesquisa não o encontrou."""
         if not self.acao_pesquisa:

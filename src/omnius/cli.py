@@ -273,6 +273,7 @@ def documentos(
     paralelo: Annotated[int, typer.Option(help="Sessões do SEI trabalhando ao mesmo tempo.")] = 1,
     todos: Annotated[bool, typer.Option(help="Todos os processos com árvore, e não só a amostra.")] = False,
     sem_digitalizacao: Annotated[bool, typer.Option(help="Pula os volumes digitalizados (grandes).")] = False,
+    limite_mb: Annotated[float, typer.Option(help="Não baixa documento maior que isso (0 = sem limite); fica 'grande'.")] = 0,
 ) -> None:
     """Baixa os documentos selecionados dos processos da amostra (ou de --todos, ou dos --numero)."""
     cfg = carregar()
@@ -321,7 +322,8 @@ def documentos(
                 cliente.login()
                 local.cliente = cliente
             pasta = cfg.dados / "documentos" / num
-            args = (cliente, num, pasta, cfg.sei_unidades_extra, not sem_digitalizacao)
+            args = (cliente, num, pasta, cfg.sei_unidades_extra, not sem_digitalizacao,
+                    int(limite_mb * 2**20) or None)
             try:
                 arquivos = documentos_mod.baixar_processo(*args)
             except SessaoExpirada:

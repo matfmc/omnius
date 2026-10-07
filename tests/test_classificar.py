@@ -29,6 +29,7 @@ from omnius.sei import formatar_processo
     ("Intimação de Julgamento 1ª Instância via DOU", "publicacao_julgamento"),
     ("Termo de Conciliação Ambiental 16679942", "conciliacao"),
     ("Auto de Infração K6V50CCO (19165515)", "auto_infracao"),
+    ("Anexo Multa  PFX5G8DC (13603459)", "auto_infracao"),
     ("Planilha Consolidação de Débito- abril/2026 (023208079)", "planilha_debito"),
     ("Ofício 334 (024247043)", None),
     ("Despacho Saneador 146 (13181324)", "despacho_saneador"),

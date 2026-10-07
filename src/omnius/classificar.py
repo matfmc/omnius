@@ -28,7 +28,7 @@ CATEGORIAS: list[tuple[str, re.Pattern[str]]] = [
         ("ata_julgamento", r"^ata\b"),
         ("publicacao_julgamento", r"(edital|intimacao|notificacao).*(julgamento|decisao)"),
         ("conciliacao", r"conciliacao"),
-        ("auto_infracao", r"^auto de infracao"),
+        ("auto_infracao", r"^(auto de infracao|anexo multa)\b"),
         ("planilha_debito", r"planilha.*(debito|consolidacao)"),
         ("embargo", r"embarg"),
         ("prescricao", r"prescri"),
