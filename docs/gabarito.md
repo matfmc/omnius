@@ -86,20 +86,20 @@ Um item por instância julgada, `instancia` 1 ou 2.
   - "Decisão" assinada pelo Presidente ou pelo Diretor.
 - **"Decisão de Recurso" assinada pela autoridade de 1ª não é julgamento de 2ª.**
   É o juízo de reconsideração. Se ela mudar o resultado (ex.: cancela o auto), o
-  julgamento de 1ª continua o da decisão original e a mudança vai para `extras`
-  (`reconsideracao`).
+  julgamento de 1ª continua o da decisão original e a mudança vai, com o nº SEI,
+  na `observacao` desse julgamento.
 - **Minuta, Proposta, Relatório Circunstanciado e Parecer não são decisão.** Servem
   de apoio. Se só houver a minuta, preencher com `confianca` "baixa" e dizer isso
   na `observacao`.
 - **O Resumo da Coordenação de Arrecadação** traz data, GR, valor julgado, artigo e
   nº SEI da decisão. É boa evidência, mas a decisão assinada prevalece.
-  Divergência entre os dois vai para `extras` (`divergencia_documentos`).
+  Divergência entre os dois vai para as `observacoes` do registro.
 
 ### Campos
 
 | Campo | Regra |
 |---|---|
-| `resultado` | Um valor de `RESULTADOS` (abaixo). Se nenhum descrever o caso, **pode criar uma categoria nova**, em maiúsculas e curta (ex.: `MULTA MAJORADA`), explicada na `observacao`; a padronização vem depois. `EM JULGAMENTO` e `DECISÃO RECORRIDA` são marcadores do GAIJUL: **não usar**. Sem decisão encontrada, não há julgamento daquela instância. |
+| `resultado` | Um valor de `RESULTADOS` (abaixo). Se nenhum descrever o caso, **pode criar uma categoria nova**, em maiúsculas e curta, no mesmo padrão (ex.: `HOMOLOGADO MAJORADO`), explicada na `observacao`; a padronização vem depois. `EM JULGAMENTO` e `DECISÃO RECORRIDA` são marcadores do GAIJUL: **não usar**. Sem decisão encontrada, não há julgamento daquela instância. |
 | `data_julgamento` | Data da **assinatura da autoridade julgadora** na decisão, e não a da minuta, da notificação ou da publicação. Com vários signatários, vale a última assinatura. Decisão de papel: a data escrita nela. |
 | `observacao` | Começa com `Decisão SEI nº <nº> (<título>)`, ou `Volume SEI nº <nº>, p. <página>` quando a decisão está dentro de um volume digitalizado. Depois, o dispositivo em uma ou duas frases. É aqui que fica o nº do documento da decisão. |
 | `unidade_julgamento` | 1ª: `GR1`…`GR5` ou `EJUNI` ("Gerente Regional 4 - Sudeste" vira `GR4`); antes das GRs, a forma curta `CR8`, ou `CR8 Colegiado` quando foi colegiado. 2ª: `Presidência do ICMBio` ou `Diretoria de Criação e Manejo de Unidades de Conservação`. |
@@ -113,8 +113,9 @@ Um item por instância julgada, `instancia` 1 ou 2.
 
 | Resultado | Quando usar |
 |---|---|
-| `HOMOLOGADO` | A decisão homologa ou mantém o auto e as sanções. |
-| `HOMOLOGADO PARCIALMENTE` | Mantém o auto, mas cancela parte das sanções ou reduz a multa. |
+| `HOMOLOGADO` | A decisão homologa ou mantém o auto e as sanções, sem mudar a multa. |
+| `HOMOLOGADO PARCIALMENTE` | Mantém o auto, mas cancela parte das sanções ou reduz a multa (inclusive quando a redução veio de despacho saneador adotado pela decisão). |
+| `HOMOLOGADO MAJORADO` | Mantém o auto e aumenta a multa (agravante, reincidência, dobro do art. 93, art. 129). |
 | `ANULADO` | O auto é anulado. |
 | `CANCELADO` | O auto é cancelado. |
 | `PRESCRITO` | A decisão reconhece a prescrição. Preencher também os campos de prescrição do auto. |
@@ -123,9 +124,14 @@ Um item por instância julgada, `instancia` 1 ou 2.
 | `RECURSO INADMITIDO` | Na 2ª, quando o recurso não é conhecido (intempestivo etc.). |
 | `DESERTA`, `EXTINÇÃO DE PUNIBILIDADE`, `AUTO SUBSTITUÍDO`, `JULGAMENTOS ANULADOS`, `SUSPENSO`, `SUSPENSO POR DECISÃO JUDICIAL` | Quando o texto disser isso. |
 
-## `extras` (sem campo no GAIJUL)
+## `extras` (sem campo no GAIJUL): desligado por enquanto
 
-Um item por fato, com `assunto`, `descricao` curta, `data` e `sei` quando houver.
+**Não preencher `extras` nesta fase** (`"extras": []`), para economizar leitura. A
+coleta fica só na estrutura do GAIJUL. Fatos que mudam a leitura de um campo
+(reconsideração que cancela, divergência entre documentos) vão, em uma frase, na
+`observacao` do julgamento ou nas `observacoes` do registro.
+
+Quando for religado, cada item terá `assunto`, `descricao` curta, `data` e `sei`.
 Assuntos:
 
 | Assunto | O que registrar |
