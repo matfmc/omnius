@@ -31,7 +31,7 @@ _NOME_TERMO = (r"(Embargo|Apreens[ãa]o|Demoli[çc][ãa]o|Destrui[çc][ãa]o|Inu
                r"Guarda(?:\s+(?:e|ou)\s+Dep[óo]sito)?|Dep[óo]sito)")
 # Código do termo: papel "026368-A", "026368/A", "15604 A"; eletrônico "MYJGDXQ7".
 _CODIGO = r"(?:N[º°o.]*\s*)?(?:(\d{4,6})\s*[-/ ]\s*([A-Z])\b|([A-Z0-9]{8})\b)"
-_TERMO_TITULO = re.compile(r"^Termo de " + _NOME_TERMO + r"\b[^A-Za-z0-9(]*" + _CODIGO, re.I)
+_TERMO_TITULO = re.compile(r"^(?:Anexo\s+)?Termo\s+de\s+" + _NOME_TERMO + r"\b[^A-Za-z0-9(]*" + _CODIGO, re.I)
 _TERMO_TEXTO = re.compile(r"\bTermo de " + _NOME_TERMO + r"\s*" + _CODIGO, re.I)
 _ORDEM = re.compile(r"^Ordem de Fiscaliza[çc][ãa]o\s+(?:N[º°o]\.?\s*)?([A-Z]{0,3}\d{4,}(?:/\d{4})?)\b", re.I)
 _AUTO_TITULO = re.compile(r"^(?:Auto de Infra[çc][ãa]o|Anexo Multa)\b\D*?(?:N[º°o]\.?\s*)?"
@@ -46,7 +46,7 @@ _DATA = re.compile(r"\b(\d{1,2})\s*[./]\s*(\d{1,2})\s*[./]\s*(\d{4})\b")
 _REAIS = re.compile(r"R\$\s*([\d.]+,\d{2})")
 _ARTIGO = re.compile(r"\bart(?:igo)?s?\.?\s*(?:n[ºo°]\.?\s*)?(\d{2,3})\b", re.I)
 _CPF = re.compile(r"\b(\d{3}\.\d{3}\.\d{3}-\d{2})\b")
-_CNPJ = re.compile(r"\b(\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2})\b")
+_CNPJ = re.compile(r"\b(\d{1,3}\.\d{3}\.\d{3}/\d{4}-\d{2})\b")
 _ITEM = re.compile(r"^\d+(\.\d+)+\.?\s")  # "2.6. Enquadramento ..."
 
 
@@ -101,6 +101,8 @@ def artigo_do_decreto(texto: str):
         n = int(m[1])
         depois = normalizar(texto[m.end():m.end() + 60])
         if not 24 <= n <= 93:
+            continue
+        if re.match(r"\s*e\s+101(?!\d)", texto[m.end():m.end() + 12], re.I):
             continue
         if re.match(r"\W*(,\s*\w+\s*)?(da |do )?(lei\b|l\.? ?9\.?605|instrucao normativa|in\b|decreto (n\W*)?3\.?179)",
                     depois):
@@ -249,6 +251,8 @@ def instancia_da_peca(categoria: str | None, texto: str) -> int | None:
         return 2
     if categoria == "julgamento_2a":
         return 2
+    if categoria == "prescricao" and re.search(r"declaro a (ocorrencia da )?prescricao|reconheco a prescricao", tudo):
+        return 1
     if categoria == "julgamento_1a":
         return 1
     # Decisão que só suspende a cobrança ou o embargo (ordem judicial) não é julgamento.
@@ -317,7 +321,7 @@ _ROTULOS = [
 ]
 _FRASES = [
     # (campo, padrão no texto original de linhas juntadas, grupo)
-    ("data_lavratura", re.compile(r"lavrad[oa]\s+em\s+(\d{1,2}\s*[./]\s*\d{1,2}\s*[./]\s*\d{4})", re.I)),
+    ("data_lavratura", re.compile(r"lavrad[oa]s?\s+(?:na data de|em)\s+(\d{1,2}\s*[./]\s*\d{1,2}\s*[./]\s*\d{4})", re.I)),
     ("desc_ai", re.compile(r"(?:a seguinte descri[çc][ãa]o|fato descrito pelo agente autuante|narrativa no campo \d+)"
                            r"\s*:?\s*[\"“”']\s*(.{10,900}?)\s*[\"”“']", re.I | re.S)),
 ]
@@ -387,10 +391,15 @@ def _formulario(texto: str, p, auto: dict, evid) -> None:
                 if "desconhecid" in nv:
                     auto.setdefault("conhecimento_autoria", "DESCONHECIDA")
                     evid("auto.conhecimento_autoria", p.sei, p.titulo, trecho, confianca)
-                elif re.match(r"^[a-z]", nv) and len(v) < 120 and not re.search(r"\d{3}", v):
+                elif re.match(r"^[a-z]", nv) and len(v) < 120 and not re.search(r"\d{3}", v) and \
+                        not re.match(r"(icmbio|instituto chico mendes)\b", nv):
                     por("autuado", v.strip(" ."), trecho)
+            elif campo == "documento" and "tipo_documento" not in auto and re.search(r"\*{3}\.?\d{3}\.?\d{3}-?\*{2}", v):
+                por("tipo_documento", "CPF", trecho)
             elif campo == "documento" and "documento" not in auto and "*" not in v:
                 d = re.sub(r"\D", "", v)
+                if "/" in v and 12 <= len(d) < 14:
+                    d = d.zfill(14)  # CNPJ escrito sem o zero à esquerda
                 if len(d) in (11, 14):
                     por("documento", d, trecho)
                     por("tipo_documento", "CPF" if len(d) == 11 else "CNPJ", trecho)
@@ -567,7 +576,7 @@ def extrair(chave_ai: str, pacote: Pacote, arvore: list[dict]) -> Registro:
         titulo = d["titulo"]
         m = _TERMO_TITULO.match(titulo)
         if m:
-            termo(m[1], _codigo_termo(m), d.get("sei"), titulo, titulo)
+            termo(m[1], _codigo_termo(m), d.get("sei"), titulo, titulo, "alta")
         m = _ORDEM.match(titulo)
         if m and "ordem_fisc" not in auto:
             auto["ordem_fisc"] = m[1]
@@ -616,7 +625,7 @@ def extrair(chave_ai: str, pacote: Pacote, arvore: list[dict]) -> Registro:
                 evid("auto.artigo_1", p.sei, p.titulo, _trecho(texto, m.start(), m.end()), "baixa")
 
     for p in pacote.pecas:
-        if p.categoria not in ("julgamento_1a", "julgamento_2a", "decisao_outra", "ata_julgamento"):
+        if p.categoria not in ("julgamento_1a", "julgamento_2a", "decisao_outra", "ata_julgamento", "prescricao"):
             continue
         instancia = instancia_da_peca(p.categoria, p.texto)
         if instancia is None or any(j.instancia == instancia for j in julgamentos):
@@ -669,13 +678,15 @@ _RESULTADOS_CONFIAVEIS = {("julgamento_1a", "HOMOLOGADO"), ("julgamento_1a", "AD
 # Dispositivos em 1ª pessoa, de fórmula fixa (leitura dos casos confirmados pelo
 # GAIJUL, padroes-confirmados-20..22): quando batem com o resultado, confiança alta.
 _DISPOSITIVO_FORTE = [
-    ("CANCELADO", r"decid\w* pelo cancelamento do auto|cancelamos o auto de infracao"),
+    ("CANCELADO", r"decid\w* pelo cancelamento do auto|cancelamos o auto de infracao|fica cancelado o auto de infracao"),
     ("ANULADO", r"decid\w* pela anulacao do auto|decide por declarar a nulidade do auto|"
                 r"declaro (a )?nul\w* do auto|(^|\. )anular o auto"),
-    ("PRESCRITO", r"declaro a prescricao|decid\w* pel[ao] (reconhecimento da )?prescricao"),
+    ("PRESCRITO", r"declaro a (ocorrencia da )?prescricao|decid\w* pel[ao] (reconhecimento da )?prescricao"),
     ("HOMOLOGADO", r"decid\w* pela homologacao do auto de infracao(?! .{0,20}parcial)|"
                    r"decido pela manutencao da decisao da autoridade julgadora de primeira instancia|"
-                   r"recurso administrativo, o qual foi conhecido e a decisao mantida"),
+                   r"recurso administrativo, o qual foi conhecido e a decisao mantida|"
+                   r"julgo procedente a autuacao|homologo o auto de infracao"),
+    ("ADESÃO À SOLUÇÃO LEGAL", r"deferimento do pedido de adesao"),
 ]
 
 
@@ -731,7 +742,8 @@ def _julgamento(p, instancia: int, auto: dict, valor_julgado: dict, do_resumo: d
         else:
             evid(f"julgamentos[{idx}].data_julgamento", p.sei, p.titulo, f"data pelo {fonte}: {data}", "media")
     if unidade:
-        conf = "alta" if instancia == 2 and p.categoria == "julgamento_2a" else "media"
+        # Cabeçalho da peça de julgamento: 97% de acerto na 1ª (n=153) e 100% na 2ª contra as referências.
+        conf = "alta" if (instancia, p.categoria) in ((1, "julgamento_1a"), (2, "julgamento_2a")) else "media"
         evid(f"julgamentos[{idx}].unidade_julgamento", p.sei, p.titulo, texto[:300], conf)
 
 
@@ -769,6 +781,12 @@ def _derivados(auto: dict, termos: list, julgamentos: list, evid, ev: list | Non
         if secao:
             auto["tipo_infracao"] = secao
             evid("auto.tipo_infracao", None, None, f"{artigo} está na seção '{secao}' do Decreto 6.514/2008", de("auto.artigo_1"))
+    # Medida mantida pela decisão: a sanção existiu no auto.
+    for j in julgamentos:
+        for campo, situacao in (("embargo", j.situacao_embargo), ("apreensao", j.situacao_apreensao)):
+            if situacao == "MANTIDO" and campo not in auto:
+                auto[campo] = True
+                evid(f"auto.{campo}", None, None, f"{campo} MANTIDO na decisão", "alta")
     for t in termos:
         campo = _SANCAO_DO_TERMO.get(t.tipo_termo)
         if campo and campo not in auto:

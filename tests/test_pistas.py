@@ -112,3 +112,17 @@ def test_resultado_pelo_valor_fixado_e_nao_por_palavras():
 def test_unidade_ignora_destino_de_encaminhamento():
     texto = "EQUIPE REGIONAL DE INSTRUÇÃO\nPromova-se o envio do processo à Presidência do ICMBio, para Julgamento"
     assert pistas.unidade_do_cabecalho(texto, 2) is None
+
+
+def test_regras_rodada3():
+    assert pistas.instancia_da_peca("prescricao", "Decisão. Declaro a ocorrência da prescrição intercorrente.") == 1
+    assert pistas.artigo_do_decreto("CONFORME OS ARTIGOS 30 E 101 DO DECRETO") is None
+    reg = pistas.extrair("024809-A", Pacote(processo="1", texto=""),
+                         [{"titulo": "Anexo Termo de Embargo OHAN0K30 (1)", "sei": "1"}])
+    assert [(t.tipo_termo, t.codigo) for t in reg.termos] == [("EMBARGO", "OHAN0K30")]
+
+
+def test_lavratura_pela_frase():
+    p = Pacote(processo="1", texto="", pecas=[Peca(0, "1", "Parecer 1", "parecer",
+               "O auto foi lavrado em 12/03/2019 contra Fulano. Os termos foram lavrados na data de 13/03/2019.")])
+    assert pistas.extrair("X", p, []).auto.data_lavratura == "2019-03-12"
