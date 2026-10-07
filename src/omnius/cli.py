@@ -41,6 +41,7 @@ from . import llm as llm_mod
 from . import ocr as ocr_mod
 from . import pacote as pacote_mod
 from . import pistas as pistas_mod
+from . import metas as metas_mod
 from . import visualizar as visualizar_mod
 from .config import Config, carregar
 from . import esquema
@@ -384,6 +385,7 @@ def ocr(
     numero: Annotated[Optional[list[str]], typer.Option(help="Só estes processos (repetível).")] = None,
     paralelo: Annotated[int, typer.Option(help="Contêineres de OCR ao mesmo tempo.")] = 1,
     limite: Annotated[int, typer.Option(help="No máximo quantos PDFs nesta rodada (0 = todos).")] = 0,
+    lista: Annotated[Optional[Path], typer.Option(help="Arquivo com um processo por linha: só estes.")] = None,
 ) -> None:
     """OCR (ocrmypdf em Docker) dos PDFs baixados que vieram só com imagem. As peças que
     decidem (decisões, Resumo, auto, relatórios) vão primeiro. PDF que continua sem texto
@@ -395,6 +397,9 @@ def ocr(
     pendentes = banco.con.execute(sql).fetchall()
     if numero:
         alvos = {"".join(c for c in x if c.isdigit()) for x in numero}
+        pendentes = [p for p in pendentes if p[0] in alvos]
+    if lista:
+        alvos = {l.strip() for l in lista.read_text(encoding="utf-8").splitlines() if l.strip()}
         pendentes = [p for p in pendentes if p[0] in alvos]
     primeiro = classificar_mod.DECISOES | {"decisao_outra", "resumo", "auto_infracao", "relatorio_circunstanciado"}
     pendentes.sort(key=lambda p: (p[5] not in primeiro, p[0]))
@@ -667,6 +672,30 @@ def visualizar(
     tamanho = sum(f.stat().st_size for f in arquivo.parent.rglob("*") if f.is_file()) / 1e6
     typer.echo(f"{len(indice['linhas']):,} autos · encontros: {resumo} · {tamanho:.0f} MB: {arquivo}"
                .replace(",", "."))
+
+
+@app.command()
+def metas(
+    rodada: Annotated[str, typer.Option(help="Nome da rodada para o histórico (metas.csv).")] = "",
+    campos: Annotated[int, typer.Option(help="Quantos campos piores mostrar.")] = 15,
+) -> None:
+    """Placar do ciclo: completude e confiança alta no total e por campo (meta: >90% e >95%)."""
+    cfg = carregar()
+    foto = max((cfg.dados / "gaijul").glob("autos-*.json"))
+    conteudo = json.loads(foto.read_text(encoding="utf-8"))
+    pastas = {"gabarito": cfg.dados / "gabarito", "claude": cfg.dados / "extracao" / "claude",
+              "regex": cfg.dados / "extracao" / "regex"}
+    indice, _ = visualizar_mod.montar({f: p for f, p in pastas.items() if p.exists()}, conteudo["autos"],
+                                      {a["chave_ai"]: a for a in conteudo["exportados"]},
+                                      visualizar_mod.andamento(cfg.banco, cfg.dados))
+    geral, por = metas_mod.placar(indice)
+    typer.echo(f"{geral['autos']:,} autos com coleta · completude {geral['completude']:.1%} (meta 90%) · "
+               f"confiança alta {geral['alta']:.1%} (meta 95%)".replace(",", "."))
+    typer.echo(f"{'campo':34} {'falta':>7} {'compl.':>7} {'alta':>6} {'méd/baixa':>9}")
+    for k, t in sorted(por.items(), key=lambda x: -(x[1]["falta"] + x[1]["media_baixa"]))[:campos]:
+        typer.echo(f"{k:34} {t['falta']:7} {t['completude']:7.0%} {t['alta']:6.0%} {t['media_baixa']:9}")
+    if rodada:
+        metas_mod.registrar(cfg.dados / "extracao" / "metas.csv", rodada, geral)
 
 
 @app.command()
