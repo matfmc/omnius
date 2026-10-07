@@ -18,6 +18,8 @@ class Config:
     sei_unidade: str
     sei_unidades_extra: list[str]
     gaijul_dsn: str
+    openrouter_chave: str
+    llm_modelo: str
     dados: Path
     pausa: float
 
@@ -40,6 +42,8 @@ def carregar() -> Config:
         sei_unidades_extra=[u.strip() for u in (os.getenv("SEI_UNIDADES_EXTRA") or "").split(",")
                             if u.strip()],
         gaijul_dsn=os.getenv("GAIJUL_DATABASE_URL", ""),
+        openrouter_chave=os.getenv("OPENROUTER_API_KEY", ""),
+        llm_modelo=os.getenv("LLM_MODELO", ""),
         dados=Path(os.getenv("OMNIUS_DADOS") or RAIZ / "dados"),
         pausa=float(os.getenv("OMNIUS_PAUSA") or 0.2),
     )

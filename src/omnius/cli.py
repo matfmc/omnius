@@ -35,6 +35,7 @@ from . import conferencia as conferencia_mod
 from . import documentos as documentos_mod
 from . import avaliacao as avaliacao_mod
 from . import gaijul, relatorio
+from . import llm as llm_mod
 from . import ocr as ocr_mod
 from . import pacote as pacote_mod
 from . import pistas as pistas_mod
@@ -550,6 +551,81 @@ def regex_cmd() -> None:
             ref = esquema.Registro.model_validate_json(gab.read_text(encoding="utf-8"))
             todas += [{"chave_ai": a["chave_ai"], **l} for l in avaliacao_mod.avaliar(reg, ref)]
     _mostrar_avaliacao(cfg, "regex", todas)
+
+
+@app.command()
+def llm(
+    modelo: Annotated[Optional[str], typer.Option(help="Id do modelo no OpenRouter (padrão: LLM_MODELO).")] = None,
+    limite: Annotated[int, typer.Option(help="Só os N primeiros autos (0 = todos da amostra).")] = 0,
+    paralelo: Annotated[int, typer.Option(help="Chamadas ao LLM ao mesmo tempo.")] = 4,
+    refazer: Annotated[bool, typer.Option(help="Extrai de novo autos que já têm resultado deste modelo.")] = False,
+) -> None:
+    """Extração com LLM na amostra, avaliada contra o gabarito, com custo e tempo."""
+    cfg = carregar()
+    modelo = modelo or cfg.llm_modelo
+    if not modelo:
+        typer.echo("informe --modelo ou LLM_MODELO no .env", err=True)
+        raise typer.Exit(1)
+    nome = re.sub(r"[^\w.-]", "_", modelo)
+    saida = cfg.dados / "extracao" / nome
+    saida.mkdir(parents=True, exist_ok=True)
+    autos = _autos_com_pacote(cfg)
+    if not refazer:
+        autos = [a for a in autos if not arquivo_registro(saida, a["chave_ai"]).exists()]
+    if limite:
+        autos = autos[:limite]
+    gaijul_amostra = {g["chave_ai"]: g for g in json.loads(
+        (cfg.dados / "amostra" / "gaijul.json").read_text(encoding="utf-8"))}
+    cliente = llm_mod.ClienteLLM(cfg.openrouter_chave, modelo)
+    registrar = Registro(cfg)
+
+    def um(a: dict):
+        pasta = cfg.dados / "documentos" / a["numero"]
+        p = pacote_mod.montar(pasta)
+        arvore = json.loads((pasta / "indice.json").read_text(encoding="utf-8"))["documentos"]
+        pistas = pistas_mod.extrair(a["chave_ai"], p, arvore).model_dump(exclude={"evidencias", "extras"})
+        numero_ai = gaijul_amostra.get(a["chave_ai"], {}).get("auto", {}).get("numero_ai")
+        return cliente.extrair(a["chave_ai"], numero_ai, p.processo, p.texto, pistas)
+
+    typer.echo(f"{len(autos)} autos com {modelo}, {paralelo} chamadas em paralelo")
+    total_custo, total_in, total_out, inicio = 0.0, 0, 0, time.monotonic()
+    with ThreadPoolExecutor(max_workers=paralelo) as executor:
+        futuros = {executor.submit(um, a): a for a in autos}
+        for i, fut in enumerate(as_completed(futuros), 1):
+            a = futuros[fut]
+            try:
+                reg, uso = fut.result()
+            except Exception as e:
+                registrar("llm", modelo=modelo, chave_ai=a["chave_ai"], status="erro", erro=str(e)[:500])
+                typer.echo(f"[{i}/{len(autos)}] {a['chave_ai']} ERRO {str(e)[:200]}")
+                continue
+            arquivo_registro(saida, a["chave_ai"]).write_text(
+                json.dumps(reg.model_dump(), ensure_ascii=False, indent=2), encoding="utf-8")
+            total_custo += uso.custo
+            total_in += uso.tokens_entrada
+            total_out += uso.tokens_saida
+            registrar("llm", modelo=modelo, chave_ai=a["chave_ai"], status="ok", custo=uso.custo,
+                      tokens_entrada=uso.tokens_entrada, tokens_saida=uso.tokens_saida,
+                      segundos=round(uso.segundos, 1), tentativas=uso.tentativas)
+            j = ", ".join(f"{x.instancia}ª {x.resultado}" for x in reg.julgamentos) or "sem julgamento"
+            typer.echo(f"[{i}/{len(autos)}] {a['chave_ai']} {j} · {uso.tokens_entrada:,}+{uso.tokens_saida:,} tokens"
+                       f" · US$ {uso.custo:.4f} · {uso.segundos:.0f} s".replace(",", "."))
+    cliente.fechar()
+    if autos:
+        typer.echo(f"\ncusto: US$ {total_custo:.4f} ({total_in:,} tokens de entrada, {total_out:,} de saída) "
+                   f"em {_duracao(time.monotonic() - inicio)}; ~US$ {total_custo / len(autos):.5f} por auto"
+                   .replace(",", "."))
+
+    # Avaliação de tudo o que este modelo já extraiu
+    todas = []
+    for a in _autos_com_pacote(cfg):
+        ext, gab = arquivo_registro(saida, a["chave_ai"]), arquivo_registro(cfg.dados / "gabarito", a["chave_ai"])
+        if ext.exists() and gab.exists():
+            e = esquema.Registro.model_validate_json(ext.read_text(encoding="utf-8"))
+            g = esquema.Registro.model_validate_json(gab.read_text(encoding="utf-8"))
+            todas += [{"chave_ai": a["chave_ai"], **l} for l in avaliacao_mod.avaliar(e, g)]
+    if todas:
+        _mostrar_avaliacao(cfg, nome, todas)
 
 
 def _mostrar_avaliacao(cfg: Config, nome: str, linhas: list[dict]) -> None:
