@@ -4,7 +4,7 @@
     {
       "name": "conferencia",
       "runtimeExecutable": "uv",
-      "runtimeArgs": ["run", "python", "-m", "http.server", "8765", "--bind", "127.0.0.1", "--directory", "dados"],
+      "runtimeArgs": ["run", "python", "-m", "http.server", "8765", "--bind", "127.0.0.1", "--directory", "D:/ICMBio/omnius/dados"],
       "port": 8765
     }
   ]

@@ -64,6 +64,7 @@ uv run omnius --help
 | `gabarito` | Valida registros contra o esquema (`--pasta` para qualquer pasta) |
 | `regex` | Mede a regex contra o gabarito e a leitura |
 | `llm` | Extração com LLM via OpenRouter (pronta, parada por decisão) |
+| `visualizar` | Página `dados/visualizacao/autos.html`: uma linha por auto, as colunas do GAIJUL, a confiança de cada valor (cor e ícone) e a origem ao passar o mouse |
 | `comparar` / `conferencia` | Comparação com o GAIJUL e página de conferência |
 
 ## Testes

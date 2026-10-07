@@ -41,6 +41,7 @@ from . import llm as llm_mod
 from . import ocr as ocr_mod
 from . import pacote as pacote_mod
 from . import pistas as pistas_mod
+from . import visualizar as visualizar_mod
 from .config import Config, carregar
 from . import esquema
 from .estado import Banco
@@ -594,6 +595,27 @@ def _processar_um(numero: str, chaves: list[str], dados: str) -> tuple[str, int,
         return numero, len(chaves), julgados, None
     except Exception as e:
         return numero, 0, 0, f"{type(e).__name__}: {e}"
+
+
+@app.command()
+def visualizar() -> None:
+    """Gera dados/visualizacao/autos.html: uma linha por auto, as colunas do GAIJUL,
+    com a confiança de cada valor e a origem ao passar o mouse."""
+    cfg = carregar()
+    pastas = {"gabarito": cfg.dados / "gabarito", "claude": cfg.dados / "extracao" / "claude",
+              "regex": cfg.dados / "extracao" / "regex"}
+    dados = visualizar_mod.montar({f: p for f, p in pastas.items() if p.exists()}, arquivo_registro)
+    pasta = cfg.dados / "visualizacao"
+    pasta.mkdir(parents=True, exist_ok=True)
+    arquivo = pasta / "autos.html"
+    arquivo.write_text(visualizar_mod.gerar_html(dados, f"{datetime.now():%d/%m/%Y %H:%M}"), encoding="utf-8")
+    niveis: dict[str, int] = {}
+    for l in dados["linhas"]:
+        for c in l["c"].values():
+            niveis[c[1]] = niveis.get(c[1], 0) + 1
+    tamanho = arquivo.stat().st_size / 1e6
+    typer.echo(f"{len(dados['linhas']):,} autos, células por nível {niveis}, {tamanho:.1f} MB: {arquivo}"
+               .replace(",", "."))
 
 
 @app.command()

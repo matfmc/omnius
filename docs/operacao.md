@@ -93,6 +93,26 @@ unidade abre fica com status `restrito`.
   a pasta é compartilhada.
 - **Validação:** `uv run omnius gabarito --pasta D:\ICMBio\omnius\dados\extracao\claude`.
 
+## Visualização
+
+`omnius visualizar` gera `dados/visualizacao/autos.html`, aberta pelo servidor
+`conferencia` do `.claude/launch.json` (http://localhost:8765/visualizacao/autos.html).
+
+- Uma linha por auto, as colunas do GAIJUL agrupadas em Auto, Termos e Julgamento
+  de 1ª e 2ª. O valor exibido vem do gabarito, da leitura pelo Claude Code ou da
+  regex, nessa ordem.
+- Cada célula leva um nível de confiança
+  ([`visualizar.py`](../src/omnius/visualizar.py)):
+  - ✔ alta: duas fontes concordam, ou a evidência é de confiança alta;
+  - ● média: uma fonte só, achada por palavra-chave;
+  - ▲ baixa: evidência fraca ou campo deduzido de outro;
+  - ✖ conflito: as fontes discordam, ou o número do auto não é o da chave.
+- Ao passar o mouse aparecem o valor de cada fonte, o documento SEI, o trecho e
+  a nota; o clique fixa a janela.
+- A comparação entre fontes padroniza só para decidir se concordam (GR 4 = GR4,
+  EIJAI = EJUNI); o valor mostrado continua literal.
+- Gere de novo depois de cada `processar`.
+
 ## Convenções já adotadas
 
 - **`processo_decisao`** sempre nulo. O nº SEI da decisão vai no começo da
