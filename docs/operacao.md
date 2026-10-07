@@ -83,7 +83,7 @@ unidade abre fica com status `restrito`.
 | v2 (2ª instância, Resumo, medidas, UC oficial) | 90% | 26% | — |
 | v3 (padrões da leitura do lote 1) | 91% | 45% | 93% / 55% |
 | v4 (lote 2: resultado pelo valor fixado, lavrado do Resumo, adesão, falsa 2ª) | — | — | 94% / 54% (gabarito + 112 lidos) |
-| v5, rodadas r1 a r15 (ciclo de metas, abaixo) | — | — | 96% / 62% (gabarito + ~200 lidos) |
+| v5, rodadas r1 a r16 (ciclo de metas, abaixo) | — | — | 96% / 62% (gabarito + ~200 lidos) |
 
 #A partir da v3 a medição usa a forma padronizada para unidade e UC
 (`avaliacao.py`, `LITERAIS`), porque a coleta grava o valor literal.
@@ -216,6 +216,8 @@ servidor `conferencia` do `.claude/launch.json`
   - HOMOLOGADO PARCIALMENTE (reduz a multa ou cancela parte das sanções);
   - HOMOLOGADO MAJORADO (aumenta a multa).
 - **`extras`** desligado.
+- **`valor_multa` do auto:** o valor original lavrado (decisão de 2026-10-07), não o
+  convalidado pelo Despacho Saneador; o valor fixado na decisão vai no julgamento.
 - **Valores como estão no documento:** a coleta grava o que o SEI diz, só
   organizado na estrutura do GAIJUL. Unidade julgadora ("EIJAI", "GERÊNCIA
   REGIONAL 4", "Coordenação Regional 8 - Colegiado") e nome da UC ficam literais;
