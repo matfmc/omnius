@@ -17,6 +17,9 @@ from .comparar import comparar
 from .esquema import Registro
 
 TRADUCAO = {"igual": "acerto", "diverge": "erro", "so_sei": "sobrou", "so_gaijul": "faltou"}
+# A coleta é literal ("GERÊNCIA REGIONAL 4") e a referência pode estar padronizada (GR4):
+# nestes campos, o acerto é medido na forma padronizada.
+LITERAIS = {"unidade_julgamento", "nome_uc"}
 
 
 def como_referencia(reg: Registro) -> dict:
@@ -28,6 +31,10 @@ def como_referencia(reg: Registro) -> dict:
 def avaliar(extraido: Registro, gabarito: Registro) -> list[dict]:
     linhas = []
     for l in comparar(extraido, como_referencia(gabarito), falso_e_padrao=False):
+        if l["situacao"] == "diverge" and l["campo"] in LITERAIS:
+            from .visualizar import comparavel
+            if comparavel(l["campo"], l["sei"]) == comparavel(l["campo"], l["gaijul"]):
+                l["situacao"] = "igual"
         if l["situacao"] in TRADUCAO:
             chave = l["grupo"] if l["grupo"] == "termos" else f"{l['grupo']}.{l['campo']}"
             linhas.append({"campo": chave, "resultado": TRADUCAO[l["situacao"]],
