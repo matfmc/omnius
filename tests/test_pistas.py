@@ -98,3 +98,12 @@ def test_resultado_por_palavras():
     assert pistas.resultado_por_palavras("decido pela homologação", 1000, 2000) == "HOMOLOGADO MAJORADO"
     assert pistas.resultado_por_palavras("recurso não conhecido por intempestivo", None, None) == "RECURSO INADMITIDO"
     assert pistas.resultado_por_palavras("encaminhe-se", None, None) is None
+
+
+def test_resultado_pelo_valor_fixado_e_nao_por_palavras():
+    r = pistas.resultado_por_palavras
+    assert r("não foram indicadas circunstâncias agravantes. Decido pela homologação.", 1000.0, None) == "HOMOLOGADO"
+    assert r("homologamos o auto. Art. 93: multas aplicadas em dobro", 1000.0, None) == "HOMOLOGADO"
+    assert r("x" * 50 + " homologo a multa simples minorada no valor de R$ 500,00", 1000.0, None) == \
+        "HOMOLOGADO PARCIALMENTE"
+    assert r("decido pelo deferimento do pedido de adesão à solução legal", 1000.0, None) == "ADESÃO À SOLUÇÃO LEGAL"

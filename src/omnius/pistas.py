@@ -168,7 +168,7 @@ _UNIDADE_2A = (r"Diretoria de Cria[çc][ãa]o e Manejo[^\n]{0,40}|\bDIMAN\b|"
                r"Presid[êe]ncia[^\n]{0,30}|Presidente[^\n]{0,40}")
 _UNIDADE_1A = (r"\b(?:EJUNI|EIJAI)\b|Equipe de Instru[çc][ãa]o (?:Processual )?e Julgamento|"
                r"Ger[êe]ncia Regional\s*(?:n\W*)?\d|\bGR\s*-?\s*\d\b")
-_UNIDADE_CR = r"Coordena[çc][ãa]o Regional\s*(?:n\W*|da\s+)?\d+|\bCR\s*-?\s*\d+\b"
+_UNIDADE_CR = r"Coordena[çc][ãa]o Regional\s*(?:n\W*|da\s+)?\d+[ªº°]?|\bCR\s*-?\s*\d+\b"
 
 
 def unidade_do_cabecalho(texto: str, instancia: int) -> str | None:
@@ -195,8 +195,22 @@ def _achou(t: str, padrao: str, negavel: bool = True) -> bool:
     return False
 
 
+_VALOR_FIXADO = re.compile(
+    r"(?:no valor (?:ajustado |final )?de|minorando[^.;]{0,40}?para|majorando[^.;]{0,40}?para|"
+    r"mantendo o valor da multa em|ficando consolidad[ao] em|reduzindo[^.;]{0,40}?para)"
+    r"\s*R\$\s*([\d.]+,\d{2})", re.I)
+
+
+def valor_fixado(texto: str) -> float | None:
+    """O valor da multa fixado no dispositivo (o último na metade final da decisão)."""
+    achados = list(_VALOR_FIXADO.finditer(texto[len(texto) // 2:]))
+    return _reais(achados[-1][1]) if achados else None
+
+
 def resultado_por_palavras(texto: str, valor_lavrado: float | None, valor_julgado: float | None) -> str | None:
     t = normalizar(texto)
+    if re.search(r"defer\w*.{0,80}adesao a solucao legal|adesao a solucao legal.{0,80}defer", t):
+        return "ADESÃO À SOLUÇÃO LEGAL"
     if _achou(t, r"extin\w* da punibilidade"):
         return "EXTINÇÃO DE PUNIBILIDADE"
     if _achou(t, r"(reconhec|declar|pronunci|decret)\w* (a |da )?(ocorrencia (da )?)?prescri|"
@@ -211,16 +225,15 @@ def resultado_por_palavras(texto: str, valor_lavrado: float | None, valor_julgad
         return "ANULADO"
     if re.search(r"homolog|julgo procedente|manutencao da decisao|decisao mantida|mantenho a decisao|"
                  r"pela procedencia do auto", t):
+        # Pelo valor fixado comparado com o lavrado, e não por palavras soltas: "agravante",
+        # "em dobro" e "majoração" aparecem em fundamentação, negadas e na transcrição do art. 93.
+        if valor_julgado is None:
+            valor_julgado = valor_fixado(texto)
         if valor_lavrado is not None and valor_julgado is not None:
             if valor_julgado > valor_lavrado:
                 return "HOMOLOGADO MAJORADO"
             if valor_julgado < valor_lavrado:
                 return "HOMOLOGADO PARCIALMENTE"
-        fim = t[int(len(t) * 0.5):]
-        if re.search(r"majora|agravante|em triplo|em dobro|elevando o valor", fim):
-            return "HOMOLOGADO MAJORADO"
-        if re.search(r"minora|reduzi\w* (o valor )?(da )?multa|reducao (do valor )?da multa|adequando o valor", fim):
-            return "HOMOLOGADO PARCIALMENTE"
         return "HOMOLOGADO"
     return None
 
@@ -237,6 +250,10 @@ def instancia_da_peca(categoria: str | None, texto: str) -> int | None:
         return 2
     if categoria == "julgamento_1a":
         return 1
+    # Decisão que só suspende a cobrança ou o embargo (ordem judicial) não é julgamento.
+    if re.search(r"suspen\w* (da )?(exigibilidade|cobranca)|suspensao do embargo", t) and \
+            not re.search(r"homolog|julgo|decido pel", t):
+        return None
     if categoria in ("decisao_outra", "ata_julgamento"):
         if unidade_do_cabecalho(texto, 2) and "recurso" in tudo:
             return 2
@@ -443,7 +460,10 @@ def _formulario(texto: str, p, auto: dict, evid) -> None:
         if "data_lavratura" not in auto and _data_iso(m[2]):
             por("data_lavratura", _data_iso(m[2]), _trecho(corrido, m.start(), m.end(), 0))
     if p.categoria in ("relatorio_circunstanciado", "julgamento_1a", "parecer") and "municipio" not in auto:
-        m = _FRASE_MUNICIPIO.search(corrido)
+        # "conduzido à Delegacia do município de X" não é o local da infração.
+        m = next((x for x in _FRASE_MUNICIPIO.finditer(corrido) if not re.search(
+            r"delegacia|policia|conduzid|depositad|deposit", normalizar(corrido[max(0, x.start() - 100):x.start()]))),
+            None)
         if m:
             auto["municipio"] = m[1].strip()
             evid("auto.municipio", p.sei, p.titulo, _trecho(corrido, m.start(), m.end(), 0), "media")
@@ -565,7 +585,7 @@ def extrair(chave_ai: str, pacote: Pacote, arvore: list[dict]) -> Registro:
     # Peças: formulários e Resumo primeiro (dados do auto e valores), decisões depois.
     valor_julgado: dict[int, float] = {}
     do_resumo: dict[str, str] = {}
-    ordem = {"relatorio_circunstanciado": 0, "resumo": 1, "parecer": 2, "auto_infracao": 3}
+    ordem = {"resumo": 0, "relatorio_circunstanciado": 1, "parecer": 2, "auto_infracao": 3}
     for p in sorted(pacote.pecas, key=lambda p: ordem.get(p.categoria, 4)):
         texto = p.texto
         if p.categoria == "resumo":
