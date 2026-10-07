@@ -43,7 +43,7 @@ _MESES = {m: i for i, m in enumerate(["janeiro", "fevereiro", "marco", "abril", 
                                       "agosto", "setembro", "outubro", "novembro", "dezembro"], 1)}
 _DATA_EXTENSO = re.compile(r"\b(\d{1,2})\s*(?:º|°|o)?\s+de\s+([a-z]+)\s+de\s+(\d{4})\b")
 _DATA = re.compile(r"\b(\d{1,2})\s*[./]\s*(\d{1,2})\s*[./]\s*(\d{4})\b")
-_REAIS = re.compile(r"R\$\s*([\d.]+,\d{2})")
+_REAIS = re.compile(r"R\$\s*(\d{1,3}(?:,\d{3})+\.\d{2}(?!\d)|[\d.]+,\d{2})")
 _ARTIGO = re.compile(r"\bart(?:igo)?s?\.?\s*(?:n[ºo°]\.?\s*)?(\d{2,3})\b", re.I)
 _CPF = re.compile(r"\b(\d{3}\.\d{3}\.\d{3}-\d{2})\b")
 _CNPJ = re.compile(r"\b(\d{1,3}\.\d{3}\.\d{3}/\d{4}-\d{2})\b")
@@ -75,6 +75,8 @@ def _data_por_extenso(texto: str) -> str | None:
 
 
 def _reais(texto: str) -> float:
+    if re.fullmatch(r"\d{1,3}(?:,\d{3})+\.\d{2}", texto):  # formato americano: 100,000.00
+        return float(texto.replace(",", ""))
     return float(texto.replace(".", "").replace(",", "."))
 
 
@@ -245,7 +247,7 @@ def _resultado(texto: str, d: str, valor_lavrado: float | None, valor_julgado: f
     if _achou(d, r"julgo improcedente o auto|auto de infracao anulado\b|\banul\w* o auto|"
                  r"declar\w* (a )?nulidade do auto|declaro nul|pela anulacao do auto"):
         return "ANULADO"
-    if re.search(r"decid\w* pela (manutencao|confirmacao) parcial", d):
+    if re.search(r"decid\w* pela (manutencao|confirmacao|alteracao|modificacao|reforma) parcial", d):
         return "HOMOLOGADO PARCIALMENTE"
     m = re.search(r"decid\w* pela reforma.{0,400}", d)
     if m and re.search(r"majora", m[0]):
@@ -255,7 +257,7 @@ def _resultado(texto: str, d: str, valor_lavrado: float | None, valor_julgado: f
     if _achou(d, r"extin\w* da punibilidade"):
         return "EXTINÇÃO DE PUNIBILIDADE"
     if _achou(d_sem_prelim, r"(reconhec|declar|pronunci|decret)\w* (e declarar )?(a |da )?(ocorrencia |incidencia )?(da )?prescri|"
-                            r"prescri\w* (da pretensao|intercorrente)|pela prescricao"):
+                            r"prescri\w* (da pretensao|intercorrente)|pela prescricao|configurada a prescricao"):
         return "PRESCRITO"
     if _achou(d, r"nao conhec\w* (d?o )?recurso|recurso nao (foi )?conhecido|inadmit\w* (o )?recurso"):
         return "RECURSO INADMITIDO"
@@ -401,7 +403,7 @@ def _medidas_cautelares(linhas: list[str]) -> dict[str, bool] | None:
     return None
 
 
-def _formulario(texto: str, p, auto: dict, evid) -> None:
+def _formulario(texto: str, p, auto: dict, evid, chave: str = "") -> None:
     """Rótulos dos formulários e do cabeçalho das decisões, e as frases-modelo."""
     linhas = [l.strip() for l in texto.splitlines() if l.strip()]
     confianca = "alta" if p.categoria in ("relatorio_circunstanciado", "resumo") else "media"
@@ -496,6 +498,12 @@ def _formulario(texto: str, p, auto: dict, evid) -> None:
         if campo in auto:
             continue
         m = rx.search(corrido)
+        if m and campo == "data_lavratura" and chave:
+            perto = corrido[max(0, m.start() - 150):m.end() + 150]
+            numeros = [_ident(a + b) for a, b in re.findall(r"\b(\d{4,6})\s*[-/]\s*([A-Z])\b", perto)]
+            numeros += [_ident(x) for x in re.findall(r"\b([A-Z0-9]{8})\b", perto) if re.search(r"\d", x) and re.search(r"[A-Z]", x)]
+            if numeros and chave not in numeros:
+                m = None  # a frase fala de outro auto
         if m:
             valor = _data_iso(m[1]) if campo == "data_lavratura" else m[1].strip()
             if valor:
@@ -559,8 +567,6 @@ def _resumo(texto: str, p, auto: dict, valor_julgado: dict, do_resumo: dict, evi
     if autuacao and "data_lavratura" not in auto and _data_iso(autuacao):
         auto["data_lavratura"] = _data_iso(autuacao)
         evid("auto.data_lavratura", p.sei, p.titulo, f"Autuação {autuacao}")
-    if re.search(r"recurso nao (foi )?conhecido", normalizar(texto)):
-        do_resumo["inadmitido2"] = "sim"
     for instancia, rotulo in ((1, "julgamento 1a instancia"), (2, "julgamento 2a instancia")):
         for i, l in enumerate(linhas):
             # "Julgamento 1a instância" ou "Julgamento em 1a instância" (lote 31: 4 de 4 autos)
@@ -611,7 +617,9 @@ def nome_valido(v: str | None) -> bool:
     n = normalizar(v)
     return not (re.search(r"\d{3}|:", v) or
                 re.match(r"(cpf|cnpj|rg\b|nome|endereco|interessad|autuad|razao social|s\)|icmbio|"
-                         r"instituto chico mendes|uniao\b|procuradoria)", n))
+                         r"instituto chico mendes|uniao\b|procuradoria|apa\b|flona\b|parna\b|resex\b|rebio\b|"
+                         r"esec\b|arie\b|reserva (biologica|extrativista)|parque nacional|floresta nacional|"
+                         r"estacao ecologica|area de protecao)", n) or re.search(r"\be outros\b", n))
 
 
 def extrair(chave_ai: str, pacote: Pacote, arvore: list[dict]) -> Registro:
@@ -696,7 +704,7 @@ def extrair(chave_ai: str, pacote: Pacote, arvore: list[dict]) -> Registro:
             _resumo(texto, p, auto, valor_julgado, do_resumo, evid)
         if p.categoria in ("relatorio_circunstanciado", "parecer", "resumo", "julgamento_1a", "julgamento_2a",
                            "decisao_outra", "ata_julgamento", "despacho_saneador"):
-            _formulario(texto, p, auto, evid)
+            _formulario(texto, p, auto, evid, chave)
         # Termos citados no meio do texto ficaram de fora: na medição contra o
         # gabarito, eram em boa parte de outros autos do processo (48 sobras em 46 autos).
         if p.categoria == "auto_infracao":
@@ -730,7 +738,7 @@ def extrair(chave_ai: str, pacote: Pacote, arvore: list[dict]) -> Registro:
     for instancia in (1, 2):
         if do_resumo.get(f"data{instancia}") and not any(j.instancia == instancia for j in julgamentos):
             lavrado, julgado = auto.get("valor_multa"), valor_julgado.get(instancia)
-            resultado = "RECURSO INADMITIDO" if instancia == 2 and do_resumo.get("inadmitido2") else "HOMOLOGADO"
+            resultado = "HOMOLOGADO"
             if resultado == "HOMOLOGADO" and lavrado is not None and julgado is not None:
                 resultado = ("HOMOLOGADO MAJORADO" if julgado > lavrado else
                              "HOMOLOGADO PARCIALMENTE" if julgado < lavrado else "HOMOLOGADO")

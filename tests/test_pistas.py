@@ -181,3 +181,12 @@ def test_autuado_nao_e_rotulo_nem_icmbio():
     dec = "INTERESSADO(S): Jose Luiz Carnanhan\nDecido pela homologação do auto."
     p = Pacote(processo="1", texto="", pecas=[Peca(0, "1", "Julgamento - 1ª Instância 1", "julgamento_1a", dec)])
     assert pistas.extrair("X", p, []).auto.autuado == "Jose Luiz Carnanhan"
+
+
+def test_regras_rodada15_divergencias():
+    assert pistas._reais("100,000.00") == 100000.0 and pistas._reais("1.500,00") == 1500.0
+    assert not pistas.nome_valido("APA CHAPADA DO ARARIPE e outros")
+    assert pistas.resultado_por_palavras("DECIDO pela alteração parcial da decisão", 100.0, None) == "HOMOLOGADO PARCIALMENTE"
+    p = Pacote(processo="1", texto="", pecas=[Peca(0, "1", "Parecer 1", "parecer",
+               "O Auto de Infração 039008-B foi lavrado em 14/12/2021 contra outra pessoa.")])
+    assert pistas.extrair("SCN6WUH0", p, []).auto.data_lavratura is None
