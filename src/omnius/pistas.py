@@ -212,7 +212,8 @@ def valor_fixado(texto: str) -> float | None:
 
 def resultado_por_palavras(texto: str, valor_lavrado: float | None, valor_julgado: float | None) -> str | None:
     t = normalizar(texto)
-    if re.search(r"defer\w*.{0,80}adesao a solucao legal|adesao a solucao legal.{0,80}defer", t):
+    if re.search(r"defer\w*.{0,80}adesao a solucao legal|adesao a solucao legal.{0,80}defer|"
+                 r"defer\w* (d?o )?pedido de adesao", t):
         return "ADESÃO À SOLUÇÃO LEGAL"
     if _achou(t, r"conversao da multa (simples )?(para|em) (a sancao de )?advertencia|"
                  r"convert\w* a multa (simples )?em advertencia"):
@@ -268,7 +269,10 @@ def instancia_da_peca(categoria: str | None, texto: str) -> int | None:
         if unidade_do_cabecalho(texto, 2) and "recurso" in tudo:
             return 2
         if re.search(r"colegiado de julgamento|julgamento.{0,60}(primeira|1a) instancia|"
-                     r"coordenacao regional|coordenador regional", t):
+                     r"coordenacao regional|coordenador regional|"
+                     r"decisao n\W*o?\W*\d+/\d{4}-gr-?\d|compet\w+ da gerencia regional|"
+                     r"autos? de infracao em (primeira|1a) instancia|"
+                     r"declaro a (ocorrencia da )?prescricao|reconheco a prescricao", t):
             return 1
     return None
 
@@ -526,9 +530,10 @@ def _resumo(texto: str, p, auto: dict, valor_julgado: dict, do_resumo: dict, evi
         evid("auto.data_lavratura", p.sei, p.titulo, f"Autuação {autuacao}")
     for instancia, rotulo in ((1, "julgamento 1a instancia"), (2, "julgamento 2a instancia")):
         for i, l in enumerate(linhas):
-            if normalizar(l).startswith(rotulo):
+            # "Julgamento 1a instância" ou "Julgamento em 1a instância" (lote 31: 4 de 4 autos)
+            if re.match(rotulo.replace("julgamento ", r"julgamento (em )?"), normalizar(l)):
                 bloco = linhas[i + 1:i + 8]
-                d = next((_data_iso(x) for x in bloco[:2] if _data_iso(x)), None)
+                d = next((_data_iso(x) for x in [l] + bloco[:2] if _data_iso(x)), None)
                 sei = next((re.sub(r"\D", "", x) for x in bloco[:3]
                             if re.fullmatch(r"(SEI\s*)?\d{6,}", x.strip(), re.I)), None)
                 if d:

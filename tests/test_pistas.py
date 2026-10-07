@@ -138,3 +138,18 @@ def test_regras_rodada6():
     assert (reg.auto.numero_ai, reg.auto.serie, reg.auto.artigo_1) == ("014506", "A", "ART-91")
     assert reg.julgamentos[0].resultado == "MULTA CONVERTIDA EM ADVERTÊNCIA"
     assert pistas.resultado_por_palavras("Decido: julgo improcedente o Auto de Infração.", 100.0, None) == "ANULADO"
+
+
+def test_resumo_julgamento_em_1a_instancia():
+    resumo = "Resumo\nJulgamento em 1a instância\n07/10/2014\nCoordenação Regional n° 11"
+    p = Pacote(processo="1", texto="", pecas=[Peca(0, "2", "Resumo 2", "resumo", resumo)])
+    (j,) = pistas.extrair("X", p, []).julgamentos
+    assert (j.instancia, j.data_julgamento, j.unidade_julgamento) == (1, "2014-10-07", "Coordenação Regional n° 11")
+
+
+def test_regras_rodada7():
+    assert pistas.instancia_da_peca("decisao_outra", "Decisão Nº 136/2023-GR-5/GABIN\nDecido pelo deferimento") == 1
+    assert pistas.resultado_por_palavras("decido pelo deferimento do pedido de adesão na modalidade", 1.0, None) == \
+        "ADESÃO À SOLUÇÃO LEGAL"
+    p = Pacote(processo="1", texto="", pecas=[Peca(0, "2", "Resumo 2", "resumo", "Julgamento em 1a instância 22/02/2016")])
+    assert pistas.extrair("X", p, []).julgamentos[0].data_julgamento == "2016-02-22"
