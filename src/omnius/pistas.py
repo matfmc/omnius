@@ -699,8 +699,14 @@ def _confianca_resultado(p, resultado: str) -> str:
     return "media"
 
 
-_MEDIDA_FORTE = {"LEVANTADO": r"levant(amos|o) (o )?(do )?embargo", "CANCELADO": r"cancelo o embargo",
-                 "MANTIDO": r"mantenho (a medida cautelar de )?(o )?embargo|homologo o embargo"}
+_MEDIDA_FORTE = {
+    "situacao_embargo": {"LEVANTADO": r"levant(amos|o) (o )?(do )?embargo", "CANCELADO": r"cancel(o|amos) o embargo",
+                         "MANTIDO": r"mant(enho|emos) (a medida cautelar de )?(o )?embargo|homolog(o|amos) o embargo"},
+    "situacao_apreensao": {"MANTIDO": r"homolog(o|amos) a apreensao|mant(enho|emos) a apreensao|"
+                                      r"manutencao da apreensao|perdimento d[oa]s? (bens|produtos|petrechos|instrumentos)",
+                           "CANCELADO": r"cancel(o|amos) a apreensao",
+                           "REVOGADO": r"revog(o|amos) a apreensao"},
+}
 
 
 def _julgamento(p, instancia: int, auto: dict, valor_julgado: dict, do_resumo: dict,
@@ -728,12 +734,15 @@ def _julgamento(p, instancia: int, auto: dict, valor_julgado: dict, do_resumo: d
         situacao_apreensao=sit_apreensao, observacao=f"Decisão SEI nº {p.sei} ({p.titulo})"))
     if mudou_valor:
         evid(f"julgamentos[{idx}].valor_multa", p.sei, "Resumo", f"Valor do auto julgado R$ {julgado}", "media")
-    evid(f"julgamentos[{idx}].resultado", p.sei, p.titulo, texto[-1500:][:300], _confianca_resultado(p, resultado))
+    conf_r = _confianca_resultado(p, resultado)
+    if mudou_valor and resultado in ("HOMOLOGADO PARCIALMENTE", "HOMOLOGADO MAJORADO"):
+        conf_r = "alta"  # "Valor do auto julgado" do Resumo contra o lavrado: confirmado nas leituras
+    evid(f"julgamentos[{idx}].resultado", p.sei, p.titulo, texto[-1500:][:300], conf_r)
     evid(f"julgamentos[{idx}].observacao", p.sei, p.titulo, p.titulo)
     for campo, valor in (("situacao_embargo", sit_embargo), ("situacao_apreensao", sit_apreensao)):
         if valor:
-            forte = campo == "situacao_embargo" and valor in _MEDIDA_FORTE and \
-                re.search(_MEDIDA_FORTE[valor], normalizar(texto))
+            rx = _MEDIDA_FORTE[campo].get(valor)
+            forte = rx and re.search(rx, normalizar(texto))
             evid(f"julgamentos[{idx}].{campo}", p.sei, p.titulo, valor, "alta" if forte else "media")
     if data:
         if fonte == "assinatura":
