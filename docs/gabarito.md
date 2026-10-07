@@ -37,7 +37,7 @@ entra o que se refere a esse auto.
 | `tipo_documento`, `documento` | `CPF`, `CNPJ`, `RG`, `CNH`, `PASSAPORTE`, `RNM`, `DOC_ESTRANGEIRO`, `TITULO_ELEITOR`, `CERTIDAO_NASCIMENTO`, `OUTRO` ou `NAO_INFORMADO`. CPF/CNPJ **só dígitos**. |
 | `indicador_estrangeiro` | `true` se o autuado é estrangeiro (documento estrangeiro, nacionalidade). |
 | `tipo` | O tipo do auto no formato do GAIJUL, que junta as sanções com "/": `Multa Simples`, `Multa Simples/Apreensão`, `Advertência`, `Multa Diária` etc. |
-| `valor_multa` | Valor **lavrado**, número: "R$ 5.000,00" vira 5000.0. O valor fixado no julgamento vai no julgamento. |
+| `valor_multa` | Valor **original lavrado** no auto, número: "R$ 5.000,00" vira 5000.0. Não o valor convalidado pelo Despacho Saneador (ex.: em dobro pelo art. 93) nem o fixado no julgamento: esses vão no julgamento. |
 | `data_lavratura` | Data da lavratura do auto. |
 | `artigo_1`, `artigo_2` | Enquadramento no Decreto 6.514/2008, formato `ART-91`. O principal em `artigo_1`; o subsidiário em `artigo_2`. Artigo de outra norma não entra. |
 | `tipo_infracao` | A seção do Decreto 6.514/2008 a que o artigo principal pertence, como no GAIJUL: "Das Infrações Contra a Fauna", "Das Infrações Contra a Flora", "Das Infrações Cometidas Exclusivamente em Unidades de Conservação" etc. Só se o documento disser, ou se o artigo for inequívoco. |

@@ -43,6 +43,7 @@ _MESES = {m: i for i, m in enumerate(["janeiro", "fevereiro", "marco", "abril", 
                                       "agosto", "setembro", "outubro", "novembro", "dezembro"], 1)}
 _DATA_EXTENSO = re.compile(r"\b(\d{1,2})\s*(?:º|°|o)?\s+de\s+([a-z]+)\s+de\s+(\d{4})\b")
 _DATA = re.compile(r"\b(\d{1,2})\s*[./]\s*(\d{1,2})\s*[./]\s*(\d{4})\b")
+_SANEADO = re.compile(r"convalid|saneador|saneament|majorad|em dobro|aditament|apos (o )?despacho")
 _REAIS = re.compile(r"R\$\s*(\d{1,3}(?:,\d{3})+\.\d{2}(?!\d)|[\d.]+,\d{2})")
 _ARTIGO = re.compile(r"\bart(?:igo)?s?\.?\s*(?:n[ºo°]\.?\s*)?(\d{2,3})\b", re.I)
 _CPF = re.compile(r"\b(\d{3}\.\d{3}\.\d{3}-\d{2})\b")
@@ -480,8 +481,11 @@ def _formulario(texto: str, p, auto: dict, evid, chave: str = "") -> None:
                 if d:
                     por("data_lavratura", d, trecho)
             elif campo == "valor_multa" and "valor_multa" not in auto:
+                janela = " ".join(linhas[max(0, i - 2):i + 4])
                 m = _REAIS.search(v) or _REAIS.search(" ".join(linhas[i:i + 3]))
-                if m:
+                # Decisão de 2026-10-07: vale o valor ORIGINAL lavrado, não o convalidado pelo
+                # Despacho Saneador (ex.: em dobro pelo art. 93), que fica no julgamento.
+                if m and not _SANEADO.search(normalizar(janela)):
                     por("valor_multa", _reais(m[1]), trecho)
             elif campo == "desc_sancao" and "desc_sancao" not in auto:
                 if len(v) >= 10 and not _ITEM.match(v):
@@ -793,6 +797,12 @@ def extrair(chave_ai: str, pacote: Pacote, arvore: list[dict]) -> Registro:
             e.confianca = "media"
         if e.campo == "auto.desc_ai" and re.search(r"seguinte descri|fato descrito", e.trecho, re.I):
             e.confianca = "alta"
+    if "valor_multa" not in auto:
+        m = re.search(r"valor (total )?da multa (simples )?indicada (pelo agente[^R]{0,40})?(foi|era) de\s*R\$\s*"
+                      r"(\d{1,3}(?:\.\d{3})*,\d{2})", tudo_txt, re.I)
+        if m:
+            auto["valor_multa"] = _reais(m[5])
+            evid("auto.valor_multa", None, "texto", m[0][:200])
     _derivados(auto, termos, julgamentos, evid, ev)
     campos_auto = {k: v for k, v in auto.items() if k in Auto.model_fields}
     return Registro(chave_ai=chave_ai, processo_pesquisado=pacote.processo, auto=Auto(**campos_auto),

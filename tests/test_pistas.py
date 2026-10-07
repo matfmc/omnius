@@ -190,3 +190,10 @@ def test_regras_rodada15_divergencias():
     p = Pacote(processo="1", texto="", pecas=[Peca(0, "1", "Parecer 1", "parecer",
                "O Auto de Infração 039008-B foi lavrado em 14/12/2021 contra outra pessoa.")])
     assert pistas.extrair("SCN6WUH0", p, []).auto.data_lavratura is None
+
+
+def test_valor_multa_e_o_original_lavrado():
+    rc = ("3.3. Valor da multa indicada\nR$ 1.000,00\nApós o Despacho Saneador, convalidamos o valor em dobro (art. 93).\n"
+          "3.3. Valor do auto lavrado\nR$ 2.000,00 (convalidado pelo saneador)")
+    p = Pacote(processo="1", texto="", pecas=[Peca(0, "1", "Parecer 1", "parecer", "O valor total da multa indicada foi de R$ 1.000,00.\n" + rc)])
+    assert pistas.extrair("X", p, []).auto.valor_multa == 1000.0
