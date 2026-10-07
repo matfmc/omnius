@@ -45,9 +45,11 @@ DECISOES = {"julgamento_1a", "julgamento_2a", "decisao_recurso"}
 SELECIONADAS = DECISOES | {
     "minuta_ou_proposta", "transito_em_julgado", "decisao_outra", "resumo",
     "relatorio_circunstanciado", "parecer", "ata_julgamento", "publicacao_julgamento",
-    "conciliacao", "auto_infracao", "planilha_debito", "embargo", "prescricao",
-    "sentenca_judicial", "despacho_saneador", "adesao_conversao", "quitacao_pagamento",
+    "conciliacao", "auto_infracao", "embargo", "prescricao",
+    "sentenca_judicial", "despacho_saneador", "adesao_conversao",
 }
+# Fora por enquanto (só alimentavam os extras, que estão desligados):
+# planilha_debito, quitacao_pagamento.
 
 _NUMERO_SEI = re.compile(r"\s*\(?\d{6,}\)?\s*$")
 _NUMERO_FINAL = re.compile(r"\s+\d+$")

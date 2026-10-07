@@ -58,8 +58,9 @@ def numero_sei(titulo: str) -> str | None:
     return m[1] if m else None
 
 
-def selecionar(arv: Arvore) -> list[Arquivo]:
-    """A árvore inteira, marcando o que baixar e por quê."""
+def selecionar(arv: Arvore, com_digitalizacao: bool = True) -> list[Arquivo]:
+    """A árvore inteira, marcando o que baixar e por quê. Sem `com_digitalizacao`,
+    os volumes digitalizados (grandes, de papel) ficam para depois."""
     docs = arv.documentos
     encerramento = next((i for i, d in enumerate(docs)
                          if "tramite fisico" in normalizar(d.titulo)), None)
@@ -71,11 +72,11 @@ def selecionar(arv: Arvore) -> list[Arquivo]:
             pass  # KML e coordenadas do embargo: geometria, sem texto para extrair
         elif d.tipo == "DOCUMENTO" and categoria in SELECIONADAS:
             motivo = f"categoria {categoria}"
-        elif (encerramento is not None and i < encerramento and d.tipo == "DOCUMENTO"
-              and d.icone == "documento_pdf"):
+        elif (com_digitalizacao and encerramento is not None and i < encerramento
+              and d.tipo == "DOCUMENTO" and d.icone == "documento_pdf"):
             motivo = "volume digitalizado (antes do encerramento do trâmite físico)"
             categoria = categoria or "digitalizacao"
-        elif categoria == "digitalizacao" and d.icone == "documento_pdf":
+        elif com_digitalizacao and categoria == "digitalizacao" and d.icone == "documento_pdf":
             motivo = "digitalização"
         saida.append(Arquivo(ordem=i, id_documento=d.id, sei=numero_sei(d.titulo),
                              titulo=d.titulo, categoria=categoria, icone=d.icone,
@@ -151,7 +152,8 @@ def _baixar(cliente: ClienteSEI, a: Arquivo, link: str, pasta: Path) -> None:
 
 
 def baixar_processo(cliente: ClienteSEI, numero: str, pasta: Path,
-                    unidades_extra: list[str] | None = None) -> list[Arquivo]:
+                    unidades_extra: list[str] | None = None,
+                    com_digitalizacao: bool = True) -> list[Arquivo]:
     """Baixa os documentos selecionados na unidade atual. Os que vierem restritos
     são tentados nas `unidades_extra`, em ordem: o documento restrito só abre nas
     unidades por onde o processo passou. No fim, volta à unidade de origem."""
@@ -159,7 +161,7 @@ def baixar_processo(cliente: ClienteSEI, numero: str, pasta: Path,
     if arv is None:
         raise LookupError("processo não encontrado na pesquisa")
     pasta.mkdir(parents=True, exist_ok=True)
-    arquivos = selecionar(arv)
+    arquivos = selecionar(arv, com_digitalizacao)
     origem = cliente.unidade_atual
 
     def tentar(nos: dict, unidade: str) -> None:

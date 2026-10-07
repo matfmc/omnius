@@ -22,8 +22,9 @@ import json
 import re
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Annotated, Optional
 
 import typer
@@ -34,6 +35,7 @@ from . import comparar as comparar_mod
 from . import conferencia as conferencia_mod
 from . import documentos as documentos_mod
 from . import avaliacao as avaliacao_mod
+from . import classificar as classificar_mod
 from . import gaijul, relatorio
 from . import llm as llm_mod
 from . import ocr as ocr_mod
@@ -269,15 +271,29 @@ def documentos(
     refazer: Annotated[bool, typer.Option(help="Baixa de novo processos que já têm documentos.")] = False,
     pausa: Annotated[Optional[float], typer.Option(help="Segundos entre requisições (padrão: OMNIUS_PAUSA).")] = None,
     paralelo: Annotated[int, typer.Option(help="Sessões do SEI trabalhando ao mesmo tempo.")] = 1,
+    todos: Annotated[bool, typer.Option(help="Todos os processos com árvore, e não só a amostra.")] = False,
+    sem_digitalizacao: Annotated[bool, typer.Option(help="Pula os volumes digitalizados (grandes).")] = False,
 ) -> None:
-    """Baixa os documentos selecionados dos processos da amostra (ou dos --numero)."""
+    """Baixa os documentos selecionados dos processos da amostra (ou de --todos, ou dos --numero)."""
     cfg = carregar()
     banco = Banco(cfg.banco)
     registrar = Registro(cfg)
     if numero:
         alvos = [n for n in ("".join(c for c in x if c.isdigit()) for x in numero) if n]
     else:
-        alvos = list(dict.fromkeys(a["numero"] for a in banco.amostra()))
+        if todos:
+            # Só processos cuja árvore tem peça selecionada; os com decisão no título primeiro,
+            # para que uma interrupção deixe pronto o que mais importa.
+            sel = ",".join(f"'{c}'" for c in classificar_mod.SELECIONADAS)
+            dec = ",".join(f"'{c}'" for c in classificar_mod.DECISOES)
+            alvos = [n for (n,) in banco.con.execute(f"""
+                SELECT p.numero FROM processo p
+                 WHERE p.status = 'ok'
+                   AND EXISTS (SELECT 1 FROM documento d WHERE d.numero = p.numero AND d.categoria IN ({sel}))
+                 ORDER BY NOT EXISTS (SELECT 1 FROM documento d WHERE d.numero = p.numero
+                                         AND d.categoria IN ({dec})), p.numero""")]
+        else:
+            alvos = list(dict.fromkeys(a["numero"] for a in banco.amostra()))
         if not refazer:
             feitos = {n for (n,) in banco.con.execute("SELECT DISTINCT numero FROM arquivo")}
             alvos = [n for n in alvos if n not in feitos]
@@ -303,24 +319,38 @@ def documentos(
                 cliente.login()
                 local.cliente = cliente
             pasta = cfg.dados / "documentos" / num
+            args = (cliente, num, pasta, cfg.sei_unidades_extra, not sem_digitalizacao)
             try:
-                arquivos = documentos_mod.baixar_processo(cliente, num, pasta, cfg.sei_unidades_extra)
+                arquivos = documentos_mod.baixar_processo(*args)
             except SessaoExpirada:
                 cliente.login()
-                arquivos = documentos_mod.baixar_processo(cliente, num, pasta, cfg.sei_unidades_extra)
+                arquivos = documentos_mod.baixar_processo(*args)
             return num, arquivos, None, int((time.monotonic() - t0) * 1000)
         except Exception as e:
             return num, None, f"{type(e).__name__}: {e}", int((time.monotonic() - t0) * 1000)
 
-    typer.echo(f"{len(alvos)} processos, {paralelo} sessões do SEI em paralelo")
+    typer.echo(f"{len(alvos)} processos, {paralelo} sessões do SEI em paralelo"
+               + (", sem digitalizações" if sem_digitalizacao else ""))
     typer.echo("cada linha: [andamento] processo  baixados de N na árvore  {situação: quantos}  tempo")
-    inicio = time.monotonic()
+    inicio = ultimo_resumo = time.monotonic()
+    total: dict[str, int] = {}
+    erros = 0
     executor = ThreadPoolExecutor(max_workers=paralelo)
     futuros = [executor.submit(baixar, n) for n in alvos]
     try:
         for i, fut in enumerate(as_completed(futuros), 1):
             num, arquivos, erro, ms = fut.result()
+            if i == len(alvos) or time.monotonic() - ultimo_resumo >= 20:
+                taxa = i / (time.monotonic() - inicio)
+                falta = (len(alvos) - i) / taxa if taxa else 0
+                docs = ", ".join(f"{k} {v:,}" for k, v in sorted(total.items(), key=lambda x: -x[1]))
+                typer.echo(f"── {i:,}/{len(alvos):,} processos ({100 * i / len(alvos):.1f}%) · {taxa:.1f} proc/s · "
+                           f"documentos: {docs} · erros {erros} · faltam ~{_duracao(falta)} "
+                           f"(termina por volta de {datetime.now() + timedelta(seconds=falta):%H:%M}) ──"
+                           .replace(",", "."))
+                ultimo_resumo = time.monotonic()
             if erro:
+                erros += 1
                 registrar("documentos", numero=num, status="erro", erro=erro)
                 typer.echo(f"[{i}/{len(alvos)}] {num} ERRO {erro}")
                 continue
@@ -329,6 +359,7 @@ def documentos(
             situacao: dict[str, int] = {}
             for a in sel:
                 situacao[a.status] = situacao.get(a.status, 0) + 1
+                total[a.status] = total.get(a.status, 0) + 1
             registrar("documentos", numero=num, status="ok", arvore=len(arquivos),
                       baixados=len(sel), situacao=situacao, ms=ms)
             typer.echo(f"[{i}/{len(alvos)}] {num} {len(sel)} de {len(arquivos)} docs {situacao} {ms} ms")
@@ -649,23 +680,48 @@ def _mostrar_avaliacao(cfg: Config, nome: str, linhas: list[dict]) -> None:
     typer.echo(f"detalhe: {pasta / f'avaliacao-{nome}.csv'}")
 
 
+def _reler_arvore(num: str, pasta: str):
+    """Roda num processo à parte: relê a árvore guardada e devolve só o que se grava."""
+    try:
+        with gzip.open(Path(pasta) / f"{num}.json.gz", "rt", encoding="utf-8") as f:
+            arv = arvore_mod.remontar(json.load(f)["paginas"])
+        arv.paginas = []  # o HTML bruto não precisa voltar
+        return num, arv, None
+    except Exception as e:
+        return num, None, f"{type(e).__name__}: {e}"
+
+
 @app.command()
-def reprocessar() -> None:
+def reprocessar(
+    paralelo: Annotated[int, typer.Option(help="Processos lendo as árvores ao mesmo tempo.")] = 12,
+) -> None:
     """Relê as árvores guardadas em dados/brutos/ (sem ir ao SEI), depois de mudar
     a leitura ou a classificação."""
     cfg = carregar()
     banco = Banco(cfg.banco)
     pasta = cfg.dados / "brutos" / "arvore"
     feitos, falhas = 0, []
+    numeros = [n for (n,) in banco.con.execute("SELECT numero FROM processo WHERE status = 'ok'")]
+    inicio = time.monotonic()
+    typer.echo(f"{len(numeros):,} árvores, {paralelo} processos lendo em paralelo".replace(",", "."))
+    executor = ProcessPoolExecutor(max_workers=paralelo)
     try:
-        for (num,) in banco.con.execute("SELECT numero FROM processo WHERE status = 'ok'").fetchall():
-            try:
-                with gzip.open(pasta / f"{num}.json.gz", "rt", encoding="utf-8") as f:
-                    banco.regravar_documentos(num, arvore_mod.remontar(json.load(f)["paginas"]))
+        # Os processos leem e montam as árvores (CPU); só este grava no banco, em blocos.
+        resultados = executor.map(_reler_arvore, numeros, [str(pasta)] * len(numeros), chunksize=100)
+        for i, (num, arv, erro) in enumerate(resultados, 1):
+            if erro:
+                falhas.append(f"{num}: {erro}")
+            else:
+                banco._gravar_documentos(num, arv)
                 feitos += 1
-            except Exception as e:
-                falhas.append(f"{num}: {type(e).__name__}: {e}")
+            if i % 2000 == 0 or i == len(numeros):
+                banco.con.commit()
+                taxa = i / (time.monotonic() - inicio)
+                typer.echo(f"── {i:,}/{len(numeros):,} ({100 * i / len(numeros):.0f}%) · {taxa:.0f}/s · "
+                           f"faltam ~{_duracao((len(numeros) - i) / taxa)} ──".replace(",", "."))
     finally:
+        executor.shutdown(cancel_futures=True)
+        banco.con.commit()
         banco.fechar()
     typer.echo(f"reprocessados: {feitos}; falhas: {len(falhas)}")
     for f in falhas[:20]:
