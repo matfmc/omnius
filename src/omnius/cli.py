@@ -423,21 +423,28 @@ def arquivo_registro(pasta, chave_ai: str):
 
 
 @app.command()
-def gabarito() -> None:
-    """Grava o esquema em dados/gabarito/esquema.json e valida os JSON do gabarito."""
+def gabarito(
+    pasta_alvo: Annotated[Optional[str], typer.Option("--pasta", help="Valida os JSON desta pasta em vez do gabarito da amostra.")] = None,
+) -> None:
+    """Grava o esquema em dados/gabarito/esquema.json e valida os JSON do gabarito
+    (ou de --pasta, por exemplo a leitura do Claude Code)."""
     cfg = carregar()
     pasta = cfg.dados / "gabarito"
     pasta.mkdir(parents=True, exist_ok=True)
     (pasta / "esquema.json").write_text(
         json.dumps(esquema.Registro.model_json_schema(), ensure_ascii=False, indent=2), encoding="utf-8")
 
-    banco = Banco(cfg.banco)
-    amostra = banco.amostra()
-    banco.fechar()
+    if pasta_alvo:
+        pasta = Path(pasta_alvo)
+        amostra = [{"chave_ai": f.stem} for f in sorted(pasta.glob("*.json"))]
+    else:
+        banco = Banco(cfg.banco)
+        amostra = banco.amostra()
+        banco.fechar()
     validos, faltando, invalidos = 0, [], []
     preenchidos: dict[str, int] = {}
     for a in amostra:
-        caminho = arquivo_registro(pasta, a["chave_ai"])
+        caminho = pasta / f"{a['chave_ai']}.json" if pasta_alvo else arquivo_registro(pasta, a["chave_ai"])
         if not caminho.exists():
             faltando.append(a["chave_ai"])
             continue
