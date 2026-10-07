@@ -102,6 +102,9 @@ unidade abre fica com status `restrito`.
   - HOMOLOGADO PARCIALMENTE (reduz a multa ou cancela parte das sanções);
   - HOMOLOGADO MAJORADO (aumenta a multa).
 - **`extras`** desligado.
-- **Autoridade de 1ª anterior às GRs:** `CRn` ou `CRn Colegiado`.
+- **Valores como estão no documento:** a coleta grava o que o SEI diz, só
+  organizado na estrutura do GAIJUL. Unidade julgadora ("EIJAI", "GERÊNCIA
+  REGIONAL 4", "Coordenação Regional 8 - Colegiado") e nome da UC ficam literais;
+  a padronização para o vocabulário do GAIJUL é uma etapa posterior.
 - **Reconsideração** (Decisão de Recurso da autoridade de 1ª): não é julgamento de
   2ª.

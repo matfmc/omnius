@@ -43,7 +43,7 @@ entra o que se refere a esse auto.
 | `tipo_infracao` | A seção do Decreto 6.514/2008 a que o artigo principal pertence, como no GAIJUL: "Das Infrações Contra a Fauna", "Das Infrações Contra a Flora", "Das Infrações Cometidas Exclusivamente em Unidades de Conservação" etc. Só se o documento disser, ou se o artigo for inequívoco. |
 | `desc_ai` | A descrição da infração como está no auto, literal. |
 | `desc_sancao` | A descrição das sanções e bens ("Ficam apreendidos: …") como está no auto, literal. |
-| `nome_uc` | Nome da unidade de conservação por extenso, em maiúsculas, como no CNUC ("PARQUE NACIONAL DA CHAPADA DOS VEADEIROS"). |
+| `nome_uc` | Nome da unidade de conservação **como escrito no documento** ("Parna Chapada dos Veadeiros", "PARQUE NACIONAL DE CAPARAÓ"). O casamento com o nome oficial do CNUC fica para a padronização. |
 | `municipio`, `uf` | Município e UF do local da infração. |
 | `area_marinha` | `true` se a infração foi no mar (mar territorial, águas jurisdicionais, atol), fora de município. |
 | `ordem_fisc` | Número da ordem de fiscalização (ex.: "AM076781", "595165"). |
@@ -102,7 +102,7 @@ Um item por instância julgada, `instancia` 1 ou 2.
 | `resultado` | Um valor de `RESULTADOS` (abaixo). Se nenhum descrever o caso, **pode criar uma categoria nova**, em maiúsculas e curta, no mesmo padrão (ex.: `HOMOLOGADO MAJORADO`), explicada na `observacao`; a padronização vem depois. `EM JULGAMENTO` e `DECISÃO RECORRIDA` são marcadores do GAIJUL: **não usar**. Sem decisão encontrada, não há julgamento daquela instância. |
 | `data_julgamento` | Data da **assinatura da autoridade julgadora** na decisão, e não a da minuta, da notificação ou da publicação. Com vários signatários, vale a última assinatura. Decisão de papel: a data escrita nela. |
 | `observacao` | Começa com `Decisão SEI nº <nº> (<título>)`, ou `Volume SEI nº <nº>, p. <página>` quando a decisão está dentro de um volume digitalizado. Depois, o dispositivo em uma ou duas frases. É aqui que fica o nº do documento da decisão. |
-| `unidade_julgamento` | 1ª: `GR1`…`GR5` ou `EJUNI` ("Gerente Regional 4 - Sudeste" vira `GR4`); antes das GRs, a forma curta `CR8`, ou `CR8 Colegiado` quando foi colegiado. 2ª: `Presidência do ICMBio` ou `Diretoria de Criação e Manejo de Unidades de Conservação`. |
+| `unidade_julgamento` | A unidade julgadora **como escrita no documento** ("GERÊNCIA REGIONAL 4", "GR 3", "EIJAI", "Coordenação Regional 8 - Colegiado de Julgamento", "PRESIDÊNCIA"). Não converter para o vocabulário do GAIJUL (`GR4`, `EJUNI`, `Presidência do ICMBio`): a padronização vem depois da coleta. |
 | `artigo_1`, `artigo_2` | Só se a decisão **mudou** o enquadramento do auto (formato `ART-66`); se manteve, `null`. |
 | `mudanca_enquadramento` | A justificativa do reenquadramento, quando houver. |
 | `situacao_embargo`, `situacao_apreensao` | O que a decisão fez com a medida, em `SITUACOES_MEDIDA`. "Homologamos o embargo" vira `MANTIDO`; o embargo levantado vira `LEVANTADO`. Decisão que não trata da medida: `null`. |

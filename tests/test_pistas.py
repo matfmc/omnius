@@ -57,12 +57,20 @@ def test_resumo_e_decisao():
         Peca(1, "111", "Julgamento - 1ª Instância 1 (111)", "julgamento_1a", decisao),
         Peca(0, "222", "Resumo 222", "resumo", resumo)])
     reg = pistas.extrair("X", p, [])
-    assert reg.auto.nome_uc == "PARQUE NACIONAL DE CAPARAÓ"
+    assert reg.auto.nome_uc == "Parque Nacional de Caparaó"  # como escrito, sem padronizar
     assert (reg.auto.documento, reg.auto.tipo_documento, reg.auto.valor_multa) == ("10374994684", "CPF", 800.0)
     (j,) = reg.julgamentos
     assert (j.resultado, j.data_julgamento, j.unidade_julgamento, j.valor_multa) == \
-        ("HOMOLOGADO PARCIALMENTE", "2021-08-13", "GR4", 600.0)
+        ("HOMOLOGADO PARCIALMENTE", "2021-08-13", "GERÊNCIA REGIONAL 4", 600.0)
     assert j.observacao.startswith("Decisão SEI nº 111")
+
+
+def test_unidade_literal():
+    assert pistas.unidade_do_cabecalho("ICMBio\nEIJAI - Equipe\nDecisão", 1) == "EIJAI"
+    assert pistas.unidade_do_cabecalho("ICMBio\nGR 3\nDecisão", 1) == "GR 3"
+    assert pistas.unidade_do_cabecalho("Coordenação Regional 8 - Colegiado de Julgamento\n", 1) == \
+        "Coordenação Regional 8 - Colegiado de Julgamento"
+    assert pistas.unidade_do_cabecalho("PRESIDÊNCIA\nDecisão", 2) == "PRESIDÊNCIA"
 
 
 def test_artigo_do_decreto_pula_lei_9605():

@@ -156,24 +156,33 @@ def _uc_e_uf(valor: str) -> tuple[str, str | None]:
 
 # --- decisões ----------------------------------------------------------------
 
+def _literal(texto: str, padrao: str) -> str | None:
+    """O trecho do texto original que casa com o padrão, como está escrito
+    (só os espaços juntados). A padronização (EIJAI = EJUNI, 'Gerência Regional 4'
+    = GR4) fica para depois da coleta."""
+    m = re.search(padrao, texto, re.I)
+    return re.sub(r"\s+", " ", m[0]).strip(" -–") if m else None
+
+
+_UNIDADE_2A = (r"Diretoria de Cria[çc][ãa]o e Manejo[^\n]{0,40}|\bDIMAN\b|"
+               r"Presid[êe]ncia[^\n]{0,30}|Presidente[^\n]{0,40}")
+_UNIDADE_1A = (r"\b(?:EJUNI|EIJAI)\b|Equipe de Instru[çc][ãa]o (?:Processual )?e Julgamento|"
+               r"Ger[êe]ncia Regional\s*(?:n\W*)?\d|\bGR\s*-?\s*\d\b")
+_UNIDADE_CR = r"Coordena[çc][ãa]o Regional\s*(?:n\W*|da\s+)?\d+|\bCR\s*-?\s*\d+\b"
+
+
 def unidade_do_cabecalho(texto: str, instancia: int) -> str | None:
-    cabeca = normalizar(texto[:1200])
+    """A unidade julgadora como escrita no cabeçalho da decisão."""
+    cabeca = texto[:1200]
     if instancia == 2:
-        if "diretoria de criacao e manejo" in cabeca or "diman" in cabeca:
-            return "Diretoria de Criação e Manejo de Unidades de Conservação"
-        if "presidencia" in cabeca or "presidente" in cabeca:
-            return "Presidência do ICMBio"
-        return None
-    if re.search(r"\bejuni\b|\beijai\b|equipe de instrucao (processual )?e julgamento", cabeca):
-        return "EJUNI"
-    m = re.search(r"gerencia regional\s*(?:n\W*)?(\d)|\bgr\s*-?\s*(\d)\b", cabeca)
-    if m:
-        return f"GR{m[1] or m[2]}"
-    m = re.search(r"coordenacao regional\s*(?:n\W*|da\s+)?(\d+)|\bcr\s*-?\s*(\d+)\b", cabeca)
-    if m:
-        cr = f"CR{m[1] or m[2]}"
-        return f"{cr} Colegiado" if "colegiado" in cabeca else cr
-    return None
+        return _literal(cabeca, _UNIDADE_2A)
+    unidade = _literal(cabeca, _UNIDADE_1A)
+    if unidade:
+        return unidade
+    cr = _literal(cabeca, _UNIDADE_CR)
+    if cr and "colegiado" in normalizar(cabeca):
+        return _literal(cabeca, r"[^\n]*(?:" + _UNIDADE_CR + r")[^\n]*")[:120]
+    return cr
 
 
 def _achou(t: str, padrao: str, negavel: bool = True) -> bool:
@@ -375,9 +384,9 @@ def _formulario(texto: str, p, auto: dict, evid) -> None:
                         por("serie", m[2].upper(), trecho)
             elif campo == "uc" and "nome_uc" not in auto:
                 nome, uf = _uc_e_uf(v)
-                oficial = canonizar_uc(nome)
-                if oficial:
-                    por("nome_uc", oficial, trecho)
+                # Nome como escrito, desde que pareça UC (o oficial do CNUC fica para a padronização).
+                if canonizar_uc(nome):
+                    por("nome_uc", nome, trecho)
                 if uf and "uf" not in auto:
                     por("uf", uf, trecho)
             elif campo == "desc_ai" and "desc_ai" not in auto:
@@ -457,7 +466,7 @@ def _resumo(texto: str, p, auto: dict, valor_julgado: dict, do_resumo: dict, evi
 
     uc = depois("unidade de conservacao")
     if uc and "nome_uc" not in auto:
-        auto["nome_uc"] = canonizar_uc(uc) or uc.upper()
+        auto["nome_uc"] = uc
         evid("auto.nome_uc", p.sei, p.titulo, f"Unidade de Conservação {uc}")
     nome = depois("nome/razao social")
     if nome and "autuado" not in auto:
@@ -490,10 +499,9 @@ def _resumo(texto: str, p, auto: dict, valor_julgado: dict, do_resumo: dict, evi
                 if sei:
                     do_resumo[f"sei{instancia}"] = sei
                 for x in bloco:
-                    nx = normalizar(x)
-                    m = re.search(r"\bgr\s*-?\s*(\d)|coordenacao regional\s*n\W*\s*(\d+)", nx)
-                    if m and instancia == 1:
-                        do_resumo["gr"] = f"GR{m[1]}" if m[1] else f"CR{m[2]}"
+                    unidade = _literal(x, r"\bGR\s*-?\s*\d|Coordena[çc][ãa]o Regional\s*n\W*\s*\d+")
+                    if unidade and instancia == 1:
+                        do_resumo["gr"] = unidade
                 break
     for i, l in enumerate(linhas):
         nl = normalizar(l)
@@ -501,9 +509,9 @@ def _resumo(texto: str, p, auto: dict, valor_julgado: dict, do_resumo: dict, evi
             instancia = 2 if re.search(r"\b2", nl) else 1
             valor_julgado.setdefault(instancia, _reais(_REAIS.search(" ".join(linhas[i:i + 2]))[1]))
         if nl.startswith("gerencia regional") and "gr" not in do_resumo:
-            m = re.search(r"(\d)", " ".join(linhas[i:i + 2]))
-            if m:
-                do_resumo["gr"] = f"GR{m[1]}"
+            unidade = _literal(" ".join(linhas[i:i + 2]), r"Ger[êe]ncia Regional\D{0,5}\d")
+            if unidade:
+                do_resumo["gr"] = unidade
     artigo = depois("tipicidade")
     if artigo and "artigo_1" not in auto:
         numeros = [int(x) for x in re.findall(r"\b(\d{2,3})\b", artigo) if 24 <= int(x) <= 93]
