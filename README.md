@@ -1,80 +1,70 @@
 # Omnius
 
-Crawler e scraper de dados do SEI (Sistema Eletrônico de Informações) do ICMBio:
-navega pelos processos e documentos e extrai os dados para uso em análises e
-em outros sistemas do ICMBio.
-
-## Situação
-
-Primeira etapa: para cada processo dos autos do GAIJUL, pesquisar no SEI e gravar
-a árvore de documentos, já com uma classificação preliminar pelo título (decisões
-de 1ª e 2ª instância, recurso, trânsito em julgado, embargo, digitalização). Depois
-vêm o download das decisões, o OCR das digitalizações e a extração dos campos.
+Coleta do SEI (Sistema Eletrônico de Informações) do ICMBio para completar os
+autos de infração do GAIJUL: para cada processo dos autos, acha no SEI as
+decisões de 1ª e 2ª instância, os termos e os dados do auto, e monta um dataset
+com a mesma estrutura das tabelas do GAIJUL (`auto_infracao`, `termo`,
+`julgamento`), com a evidência de cada valor.
 
 A coleta é por HTTP simples, sem navegador. O caminho pelas telas do SEI está em
 [`docs/reconhecimento-sei.md`](docs/reconhecimento-sei.md).
 
+## Pipeline
+
+| Etapa | Comando | Saída |
+|---|---|---|
+| 1. Árvore de cada processo | `omnius arvore --limite 0 --paralelo 48` | índice dos documentos em `dados/omnius.sqlite3` |
+| 2. Documentos-chave | `omnius documentos --todos --sem-digitalizacao --paralelo 24 --limite-mb 10` | `dados/documentos/<processo>/` |
+| 3. OCR dos PDFs só com imagem | `omnius ocr` | `.txt` ao lado do PDF |
+| 4. Pacote e regex | `omnius processar --paralelo 8` | `dados/pacotes/`, `dados/extracao/regex/` |
+| 5. Leitura pelo Claude Code | agentes por lote, ver [`docs/operacao.md`](docs/operacao.md) | `dados/extracao/claude/` |
+
+As regras de preenchimento do dataset estão em [`docs/gabarito.md`](docs/gabarito.md).
+O passo a passo da operação, com os limites medidos do SEI e como medir a
+extração, está em [`docs/operacao.md`](docs/operacao.md).
+
 ## Ambiente local
 
-Requer Python 3.12+ e [uv](https://docs.astral.sh/uv/). As variáveis ficam no
-`.env`, fora do git, gerado a partir do 1Password (item `omnius`, cofre
-`Desenvolvimento`, seção `dev`):
+O projeto fica em `D:\ICMBio\omnius`, porque os dados ocupam dezenas de GB.
+
+Requer Python 3.12+, [uv](https://docs.astral.sh/uv/) e, para o OCR, Docker com a
+imagem `jbarlow83/ocrmypdf`. As variáveis ficam no `.env`, fora do git, gerado a
+partir do 1Password (item `omnius`, cofre `Desenvolvimento`, seção `dev`):
 
 ```powershell
 montar-env.ps1
 uv sync
 ```
 
-O `.env.example` lista as variáveis esperadas, sem valores. O login do SEI
-(`SEI_USUARIO`, `SEI_SENHA`) é de quem supervisiona a coleta; a lista de processos
-sai do Postgres local do GAIJUL (`GAIJUL_DATABASE_URL`, só leitura).
+O `.env.example` lista as variáveis esperadas, sem valores:
 
-## Uso
+- `SEI_USUARIO` e `SEI_SENHA`: o login do SEI é de quem supervisiona a coleta;
+- `GAIJUL_DATABASE_URL`: a lista de processos sai do Postgres local do GAIJUL,
+  só para leitura;
+- `SEI_UNIDADE` e `SEI_UNIDADES_EXTRA`: a unidade da coleta e as unidades
+  tentadas quando um documento vem restrito.
 
-```powershell
-uv run omnius login                         # testa o login e a troca para a EJUNI
-uv run omnius arvore --limite 200 --aleatorio
-uv run omnius arvore --numero 02127.003124/2024-21
-uv run omnius arvore --refazer erro         # tenta de novo os que deram erro
-uv run omnius arvore --limite 0 --paralelo 12   # todos, com 12 sessões do SEI
-uv run omnius reprocessar                   # relê as árvores guardadas, sem ir ao SEI
-uv run omnius validar                       # relatório em dados/relatorios/
-```
-
-### Amostra, documentos e gabarito
+## Comandos
 
 ```powershell
-uv run omnius amostra       # sorteia 50 autos estratificados e exporta o GAIJUL deles
-uv run omnius arvore --amostra
-uv run omnius documentos    # baixa os documentos-chave e extrai o texto
-uv run omnius ocr           # OCR (Docker, ocrmypdf) dos PDFs só com imagem
-uv run omnius gabarito      # valida os JSON do gabarito (dados/gabarito/)
-uv run omnius comparar      # gabarito x GAIJUL, campo a campo
-uv run omnius conferencia   # página HTML para conferir o gabarito à mão
+uv run omnius --help
 ```
 
-A conferência fica em `dados/comparacao/conferencia.html`. Abre direto do disco
-ou pelo servidor local `conferencia` do `.claude/launch.json` (só em 127.0.0.1,
-porque os dados são do processo). As respostas ficam no navegador; o botão
-"Exportar respostas" gera o CSV.
-
-- **Dataset:** um registro por auto, com as colunas da `vw_auto_completo` do GAIJUL
-  ([`src/omnius/esquema.py`](src/omnius/esquema.py)) e a evidência de cada campo.
-  As regras de preenchimento estão em [`docs/gabarito.md`](docs/gabarito.md).
-- **Documentos baixados:** ficam em `dados/documentos/<processo>/`, com o original,
-  o `.txt` e um `indice.json` da árvore.
-- **Acesso restrito:** documento que a unidade não pode abrir fica com status
-  `restrito`.
-- **OCR:** precisa do Docker e da imagem `jbarlow83/ocrmypdf`.
-
-- A coleta retoma de onde parou: o estado fica em `dados/omnius.sqlite3`, e só os
-  processos pendentes voltam ao SEI.
-- Se a sessão cair, o login é refeito sozinho.
-- Uma rodada para depois de 5 erros seguidos (`--max-erros-seguidos`).
-- Entre requisições há uma pausa de 0,2 s (`OMNIUS_PAUSA`).
-- Cada processo vira uma linha na tela e um evento em `logs/omnius-AAAA-MM-DD.jsonl`.
-- O HTML bruto da árvore fica em `dados/brutos/arvore/<processo>.json.gz`, para
-  reprocessar sem voltar ao SEI.
+| Comando | Para quê |
+|---|---|
+| `login` | Testa o login e a troca para a unidade |
+| `arvore` | Pesquisa os processos e grava a árvore (`--paralelo`, `--refazer erro`, `--amostra`) |
+| `reprocessar` | Relê as árvores guardadas, sem ir ao SEI, depois de mudar a leitura ou a classificação |
+| `validar` | Relatório da coleta das árvores |
+| `documentos` | Baixa as peças selecionadas (`--todos`, `--sem-digitalizacao`, `--limite-mb`, `--paralelo`) |
+| `ocr` | OCR em Docker dos PDFs sem texto |
+| `referencias` | Exporta do GAIJUL a lista oficial de UCs |
+| `pacotes` / `processar` | Monta o texto de cada processo e roda a regex |
+| `amostra` | Sorteia a amostra fixa de 50 autos e exporta o GAIJUL dela |
+| `gabarito` | Valida registros contra o esquema (`--pasta` para qualquer pasta) |
+| `regex` | Mede a regex contra o gabarito e a leitura |
+| `llm` | Extração com LLM via OpenRouter (pronta, parada por decisão) |
+| `comparar` / `conferencia` | Comparação com o GAIJUL e página de conferência |
 
 ## Testes
 
@@ -87,4 +77,4 @@ Os testes usam páginas sintéticas no formato do SEI, com dados fictícios.
 ## Dados
 
 O SEI tem dado pessoal (nomes, CPF, endereços). Nada do que o crawler baixa
-entra no git: as pastas de saída estão no `.gitignore`.
+entra no git: `dados/` e `logs/` estão no `.gitignore`.
