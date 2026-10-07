@@ -214,6 +214,11 @@ def resultado_por_palavras(texto: str, valor_lavrado: float | None, valor_julgad
     t = normalizar(texto)
     if re.search(r"defer\w*.{0,80}adesao a solucao legal|adesao a solucao legal.{0,80}defer", t):
         return "ADESÃO À SOLUÇÃO LEGAL"
+    if _achou(t, r"conversao da multa (simples )?(para|em) (a sancao de )?advertencia|"
+                 r"convert\w* a multa (simples )?em advertencia"):
+        return "MULTA CONVERTIDA EM ADVERTÊNCIA"
+    if _achou(t, r"julgo improcedente o auto|auto de infracao anulado\b"):
+        return "ANULADO"
     if _achou(t, r"extin\w* da punibilidade"):
         return "EXTINÇÃO DE PUNIBILIDADE"
     if _achou(t, r"(reconhec|declar|pronunci|decret)\w* (a |da )?(ocorrencia (da )?)?prescri|"
@@ -327,7 +332,7 @@ _FRASES = [
 ]
 _FRASE_ARTIGOS = re.compile(r"com enquadramento n[oa]s?\s+art(?:igo)?s?\.?\s*(?:n[ºo°]\.?\s*)?(\d{2,3})"
                             r"(?:[^.;]{0,50}?\b(?:e|c/c)\s+(?:o\s+)?(?:art(?:igo)?\.?\s*)?(\d{2,3}))?", re.I)
-_FRASE_IMPUTADA = re.compile(r"imputad[oa] a\s+([A-ZÀ-Ú][^,\n]{3,100}),\s*em\s+(\d{1,2}[./]\d{1,2}[./]\d{4})", re.I)
+_FRASE_IMPUTADA = re.compile(r"imputad[oa] (?:a|ao|à)\s+(?:(?:Sr|Sra)\.?\s+)?([A-ZÀ-Ú][^,\n]{3,100}),\s*em\s+(\d{1,2}[./]\d{1,2}[./]\d{4})", re.I)
 _FRASE_MUNICIPIO = re.compile(r"munic[ií]pio de\s+([A-ZÀ-Ú][A-Za-zÀ-ú' ]{2,40}?)(?:\s*[-/]\s*([A-Z]{2}))?"
                               r"(?=[.,;)]|\s+(?:no|na|em|e)\b)")
 
@@ -390,6 +395,8 @@ def _formulario(texto: str, p, auto: dict, evid) -> None:
             if campo == "autuado" and "autuado" not in auto:
                 if "desconhecid" in nv:
                     auto.setdefault("conhecimento_autoria", "DESCONHECIDA")
+                    auto.setdefault("tipo_documento", "NAO_INFORMADO")
+                    evid("auto.tipo_documento", p.sei, p.titulo, trecho, confianca)
                     evid("auto.conhecimento_autoria", p.sei, p.titulo, trecho, confianca)
                 elif re.match(r"^[a-z]", nv) and len(v) < 120 and not re.search(r"\d{3}", v) and \
                         not re.match(r"(icmbio|instituto chico mendes)\b", nv):
@@ -552,6 +559,12 @@ def _resumo(texto: str, p, auto: dict, valor_julgado: dict, do_resumo: dict, evi
 
 # --- montagem ----------------------------------------------------------------
 
+_INTERESSADO = re.compile(r"INTERESSAD[OA]\(?A?\)?\s*:?\s*\n?\s*([A-ZÀ-Ú][^\n(]{2,120}?)\s*"
+                          r"(?:[(,–-]\s*(?:CPF|CNPJ)(?:/CNPJ)?\s*(?:n[º°o]?\.?)?\s*:?\s*([\d.\-/]{11,20})|\n|$)")
+_AUTO_CABECALHO = re.compile(r"AUTO DE (?:DE )?INFRA[ÇC][ÃA]O\s*(?:n[º°o]\.?)?\s*:\s*(\d{4,6})\s*[-–—/]\s*([A-Z])\b")
+_TIPIFICOU = re.compile(r"tipificou o Auto de Infra[çc][ãa]o lavrado no art(?:igo)?\.?\s*(\d{2,3})", re.I)
+
+
 def extrair(chave_ai: str, pacote: Pacote, arvore: list[dict]) -> Registro:
     auto: dict = {"processo": pacote.processo}
     termos: list[Termo] = []
@@ -591,6 +604,38 @@ def extrair(chave_ai: str, pacote: Pacote, arvore: list[dict]) -> Registro:
                 if m[1] and chave == _ident(numero + m[2]):
                     auto["serie"] = m[2].upper()
                     evid("auto.serie", d.get("sei"), titulo, titulo, "alta")
+
+    # Cabeçalho das decisões (leituras 27 a 30): fórmulas fixas, confiança alta.
+    for p in pacote.pecas:
+        if p.categoria not in ("julgamento_1a", "julgamento_2a", "decisao_outra", "prescricao", "resumo",
+                               "parecer", "relatorio_circunstanciado"):
+            continue
+        texto = p.texto.replace("\u200b", "")
+        m = _INTERESSADO.search(texto)
+        if m and "autuado" not in auto and not re.match(r"(icmbio|instituto chico)", normalizar(m[1])):
+            nome = re.sub(r"\s+", " ", m[1]).strip(" .,:-–")
+            if "desconhecid" in normalizar(nome):
+                auto["conhecimento_autoria"] = "DESCONHECIDA"
+                auto["tipo_documento"] = "NAO_INFORMADO"
+                evid("auto.conhecimento_autoria", p.sei, p.titulo, _trecho(texto, m.start(), m.end(), 0))
+                evid("auto.tipo_documento", p.sei, p.titulo, _trecho(texto, m.start(), m.end(), 0))
+            elif 3 <= len(nome) <= 120:
+                auto["autuado"] = nome
+                evid("auto.autuado", p.sei, p.titulo, _trecho(texto, m.start(), m.end(), 0))
+            doc = re.sub(r"\D", "", m[2] or "")
+            if "documento" not in auto and len(doc) in (11, 14):
+                auto["documento"], auto["tipo_documento"] = doc, "CPF" if len(doc) == 11 else "CNPJ"
+                evid("auto.documento", p.sei, p.titulo, _trecho(texto, m.start(), m.end(), 0))
+                evid("auto.tipo_documento", p.sei, p.titulo, _trecho(texto, m.start(), m.end(), 0))
+        m = _AUTO_CABECALHO.search(texto)
+        if m and "numero_ai" not in auto and chave == _ident(m[1] + m[2]):
+            auto["numero_ai"], auto["serie"] = m[1], m[2].upper()
+            evid("auto.numero_ai", p.sei, p.titulo, m[0])
+            evid("auto.serie", p.sei, p.titulo, m[0])
+        m = _TIPIFICOU.search(texto)
+        if m and "artigo_1" not in auto and 24 <= int(m[1]) <= 93:
+            auto["artigo_1"] = f"ART-{int(m[1])}"
+            evid("auto.artigo_1", p.sei, p.titulo, m[0])
 
     # Peças: formulários e Resumo primeiro (dados do auto e valores), decisões depois.
     valor_julgado: dict[int, float] = {}
@@ -678,6 +723,8 @@ _RESULTADOS_CONFIAVEIS = {("julgamento_1a", "HOMOLOGADO"), ("julgamento_1a", "AD
 # Dispositivos em 1ª pessoa, de fórmula fixa (leitura dos casos confirmados pelo
 # GAIJUL, padroes-confirmados-20..22): quando batem com o resultado, confiança alta.
 _DISPOSITIVO_FORTE = [
+    ("MULTA CONVERTIDA EM ADVERTÊNCIA", r"conversao da multa (simples )?(para|em) (a sancao de )?advertencia"),
+    ("ANULADO", r"julgo improcedente o auto"),
     ("CANCELADO", r"decid\w* pelo cancelamento do auto|cancelamos o auto de infracao|fica cancelado o auto de infracao"),
     ("ANULADO", r"decid\w* pela anulacao do auto|decide por declarar a nulidade do auto|"
                 r"declaro (a )?nul\w* do auto|(^|\. )anular o auto"),

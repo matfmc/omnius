@@ -126,3 +126,15 @@ def test_lavratura_pela_frase():
     p = Pacote(processo="1", texto="", pecas=[Peca(0, "1", "Parecer 1", "parecer",
                "O auto foi lavrado em 12/03/2019 contra Fulano. Os termos foram lavrados na data de 13/03/2019.")])
     assert pistas.extrair("X", p, []).auto.data_lavratura == "2019-03-12"
+
+
+def test_regras_rodada6():
+    dec = ("INSTITUTO CHICO MENDES\nINTERESSADO: JOÃO DA SILVA (CPF nº 123.456.789-09)\n"
+           "AUTO DE INFRAÇÃO : 014506-A\nO agente tipificou o Auto de Infração lavrado no art. 91 do Decreto.\n"
+           "Decido pela conversão da multa para a sanção de advertência.")
+    p = Pacote(processo="1", texto="", pecas=[Peca(0, "1", "Julgamento - 1ª Instância 1", "julgamento_1a", dec)])
+    reg = pistas.extrair("014506-A", p, [])
+    assert (reg.auto.autuado, reg.auto.documento, reg.auto.tipo_documento) == ("JOÃO DA SILVA", "12345678909", "CPF")
+    assert (reg.auto.numero_ai, reg.auto.serie, reg.auto.artigo_1) == ("014506", "A", "ART-91")
+    assert reg.julgamentos[0].resultado == "MULTA CONVERTIDA EM ADVERTÊNCIA"
+    assert pistas.resultado_por_palavras("Decido: julgo improcedente o Auto de Infração.", 100.0, None) == "ANULADO"
