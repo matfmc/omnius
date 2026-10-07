@@ -160,3 +160,14 @@ def test_regras_rodada10_segunda_instancia():
     assert r("DECIDO pela manutenção parcial da decisão", 100.0, None) == "HOMOLOGADO PARCIALMENTE"
     assert r("DECIDO pela reforma da decisão, minorando o valor da multa", 100.0, None) == "HOMOLOGADO PARCIALMENTE"
     assert r("DECIDO pela manutenção da decisão da autoridade julgadora de primeira instância", 100.0, None) == "HOMOLOGADO"
+
+
+def test_resultado_so_no_dispositivo():
+    r = pistas.resultado_por_palavras
+    rel = "A defesa apresentou recurso requerendo ao final a nulidade do auto de infração. " * 2
+    assert r(rel + "DECIDO: Homologo o Auto de Infração, mantendo a multa.", 100.0, None) == "HOMOLOGADO"
+    assert r("Relatório. DECIDO: HOMOLOGAR a multa simples no valor de R$ 100,00 e CANCELAR a apreensão do veículo.",
+             100.0, None) == "HOMOLOGADO"
+    assert r("Preliminar: a pretensão não está consumada pela prescrição, pois o prazo prescricional quinquenal "
+             "não transcorreu. DECIDO: Homologar o Auto de Infração.", 100.0, None) == "HOMOLOGADO"
+    assert r("DECIDO por ANULAR o Auto de Infração, cancelando a apreensão.", 100.0, None) == "ANULADO"

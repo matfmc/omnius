@@ -210,37 +210,62 @@ def valor_fixado(texto: str) -> float | None:
     return _reais(achados[-1][1]) if achados else None
 
 
+_MARCA_DISPOSITIVO = re.compile(r"\b(?:d e c i d o|decido|decide-se|decidir|decidimos|parte dispositiva|dispositivo|"
+                                r"ante o exposto|diante do exposto|pelo exposto|isto posto|face ao exposto)\b")
+
+
+def dispositivo(t: str) -> str:
+    """O trecho a partir da última marca de dispositivo ('DECIDO', 'Ante o exposto'...).
+    Relatório e fundamentação citam pedidos de nulidade, prescrição discutida e afastada
+    e o AI substituído (lotes 39 e 40): o resultado só vale no dispositivo."""
+    marcas = [m.start() for m in _MARCA_DISPOSITIVO.finditer(t)]
+    for ini in reversed(marcas):
+        if len(t) - ini >= 60:
+            return t[ini:]
+    return t
+
+
 def resultado_por_palavras(texto: str, valor_lavrado: float | None, valor_julgado: float | None) -> str | None:
     t = normalizar(texto)
+    d = dispositivo(t)
+    # Primeiro só o dispositivo; se ele não decide (marca achada cedo demais ou fora do
+    # lugar), o texto inteiro, como antes da rodada 11.
+    return _resultado(texto, d, valor_lavrado, valor_julgado) or         (_resultado(texto, t, valor_lavrado, valor_julgado) if d is not t else None)
+
+
+def _resultado(texto: str, d: str, valor_lavrado: float | None, valor_julgado: float | None) -> str | None:
+    # Preliminar padrão "não está consumada pela prescrição ... prazo prescricional quinquenal"
+    d_sem_prelim = re.sub(r"nao (esta|foi) consumad\w* (pela|a) prescri[^.]*\.?", " ", d)
     if re.search(r"defer\w*.{0,80}adesao a solucao legal|adesao a solucao legal.{0,80}defer|"
-                 r"defer\w* (d?o )?pedido de adesao", t):
+                 r"defer\w* (d?o )?pedido de adesao", d):
         return "ADESÃO À SOLUÇÃO LEGAL"
-    if _achou(t, r"conversao da multa (simples )?(para|em) (a sancao de )?advertencia|"
+    if _achou(d, r"conversao da multa (simples )?(para|em) (a sancao de )?advertencia|"
                  r"convert\w* a multa (simples )?em advertencia"):
         return "MULTA CONVERTIDA EM ADVERTÊNCIA"
-    if _achou(t, r"julgo improcedente o auto|auto de infracao anulado\b"):
+    if _achou(d, r"julgo improcedente o auto|auto de infracao anulado\b|\banul\w* o auto|"
+                 r"declar\w* (a )?nulidade do auto|declaro nul|pela anulacao do auto"):
         return "ANULADO"
-    if re.search(r"decid\w* pela (manutencao|confirmacao) parcial", t):
+    if re.search(r"decid\w* pela (manutencao|confirmacao) parcial", d):
         return "HOMOLOGADO PARCIALMENTE"
-    m = re.search(r"decid\w* pela reforma.{0,400}", t)
+    m = re.search(r"decid\w* pela reforma.{0,400}", d)
     if m and re.search(r"majora", m[0]):
         return "HOMOLOGADO MAJORADO"
     if m and re.search(r"minora|reduz", m[0]):
         return "HOMOLOGADO PARCIALMENTE"
-    if _achou(t, r"extin\w* da punibilidade"):
+    if _achou(d, r"extin\w* da punibilidade"):
         return "EXTINÇÃO DE PUNIBILIDADE"
-    if _achou(t, r"(reconhec|declar|pronunci|decret)\w* (a |da )?(ocorrencia (da )?)?prescri|"
-                 r"prescri\w* (da pretensao|intercorrente|qu[ie]nquenal)|pela prescricao"):
+    if _achou(d_sem_prelim, r"(reconhec|declar|pronunci|decret)\w* (e declarar )?(a |da )?(ocorrencia |incidencia )?(da )?prescri|"
+                            r"prescri\w* (da pretensao|intercorrente)|pela prescricao"):
         return "PRESCRITO"
-    if _achou(t, r"nao conhec\w* (d?o )?recurso|recurso nao (foi )?conhecido|inadmit\w* (o )?recurso"):
+    if _achou(d, r"nao conhec\w* (d?o )?recurso|recurso nao (foi )?conhecido|inadmit\w* (o )?recurso"):
         return "RECURSO INADMITIDO"
-    if _achou(t, r"cancelamos o auto|auto de infracao cancelado|decid\w*.{0,80}\bcancel|\bcancel\w* o auto"):
+    homologa = re.search(r"homolog\w* (o auto|a multa|o ai\b)|julgo procedente|pela procedencia do auto|"
+                         r"decid\w* pela homologacao", d)
+    # Cancelar só decide o auto quando o objeto é o auto ou a multa (não a apreensão ou o embargo).
+    if not homologa and _achou(d, r"cancelamos o auto|auto de infracao cancelado|\bcancel\w* (o auto|a multa)|"
+                                  r"cancelamento (do auto|da multa)"):
         return "CANCELADO"
-    if _achou(t, r"declar\w* (a )?nul|declaro nul|pela anulacao|nulidade do auto|decid\w*.{0,80}\banul|"
-                 r"\banul\w* o auto"):
-        return "ANULADO"
-    if re.search(r"homolog|julgo procedente|manutencao da decisao|decisao mantida|mantenho a decisao|"
-                 r"pela procedencia do auto", t):
+    if homologa or re.search(r"homolog|manutencao da decisao|decisao mantida|mantenho a decisao", d):
         # Pelo valor fixado comparado com o lavrado, e não por palavras soltas: "agravante",
         # "em dobro" e "majoração" aparecem em fundamentação, negadas e na transcrição do art. 93.
         if valor_julgado is None:
@@ -709,6 +734,9 @@ def extrair(chave_ai: str, pacote: Pacote, arvore: list[dict]) -> Registro:
             trecho = f"Julgamento {instancia}a instância {do_resumo[f'data{instancia}']}"
             for campo in ("resultado", "data_julgamento", "observacao"):
                 conf = "alta" if campo == "data_julgamento" else "media"
+                # HOMOLOGADO de 1ª só pelo Resumo: 97% de concordância com o GAIJUL (n=1.298)
+                if campo == "resultado" and instancia == 1 and resultado == "HOMOLOGADO":
+                    conf = "alta"
                 evid(f"julgamentos[{idx}].{campo}", None, "Resumo", trecho, conf)
             if instancia == 1 and do_resumo.get("gr"):
                 evid(f"julgamentos[{idx}].unidade_julgamento", None, "Resumo", do_resumo["gr"], "media")
@@ -757,7 +785,8 @@ def extrair(chave_ai: str, pacote: Pacote, arvore: list[dict]) -> Registro:
 # o campo (medido em 2026-10-07 sobre ~17 mil autos): sobem para confiança alta.
 # HOMOLOGADO PARCIALMENTE/MAJORADO ficam médias: o GAIJUL grava HOMOLOGADO mesmo com
 # o valor alterado (convenção), então a concordância não mede o acerto.
-_RESULTADOS_CONFIAVEIS = {("julgamento_1a", "HOMOLOGADO"), ("julgamento_1a", "ADESÃO À SOLUÇÃO LEGAL")}
+_RESULTADOS_CONFIAVEIS = {("julgamento_1a", "HOMOLOGADO"), ("julgamento_1a", "ADESÃO À SOLUÇÃO LEGAL"),
+                          ("decisao_outra", "HOMOLOGADO")}  # 98%, n=709 (medido em 2026-10-07)
 
 
 # Dispositivos em 1ª pessoa, de fórmula fixa (leitura dos casos confirmados pelo
