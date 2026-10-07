@@ -294,7 +294,8 @@ def documentos(
                     f"SELECT DISTINCT numero FROM documento WHERE categoria IN ({lista})", list(categorias))}
             ok = {n for (n,) in banco.con.execute("SELECT numero FROM processo WHERE status = 'ok'")}
             uteis = com_categoria(classificar_mod.SELECIONADAS) & ok
-            com_decisao = com_categoria(classificar_mod.DECISOES)
+            # "Decisão" genérica e Resumo também trazem o julgamento: sobem junto.
+            com_decisao = com_categoria(classificar_mod.DECISOES | {"decisao_outra", "resumo"})
             alvos = sorted(uteis, key=lambda n: (n not in com_decisao, n))
         else:
             alvos = list(dict.fromkeys(a["numero"] for a in banco.amostra()))
