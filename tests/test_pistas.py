@@ -53,6 +53,26 @@ def test_resumo_e_decisao():
     assert j.observacao.startswith("Decisão SEI nº 111")
 
 
+def test_artigo_do_decreto_pula_lei_9605():
+    m = pistas.artigo_do_decreto("infringiu o art. 70 da Lei 9.605/98 c/c art. 35 do Decreto 6.514/2008")
+    assert m and m[1] == "35"
+    assert pistas.artigo_do_decreto("art. 3º, II") is None
+
+
+def test_situacao_medida():
+    assert pistas.situacao_medida("Embargo: homologamos o embargo com fundamento", "embarg") == "MANTIDO"
+    assert pistas.situacao_medida("determino o levantamento do embargo da área", "embarg") == "LEVANTADO"
+    assert pistas.situacao_medida("a apreensão da embarcação fica cancelada", "apreens") == "CANCELADO"
+    assert pistas.situacao_medida("nada sobre isso", "embarg") is None
+
+
+def test_derivados():
+    arvore = [{"titulo": "Auto de Infração 024809-A (5134592)", "sei": "5134592"},
+              {"titulo": "Termo de Embargo S46YPORR (19165517)", "sei": "19165517"}]
+    reg = pistas.extrair("X", Pacote(processo="1", texto=""), arvore)
+    assert reg.auto.origem == "PAPEL" and reg.auto.embargo is True
+
+
 def test_resultado_por_palavras():
     assert pistas.resultado_por_palavras("reconheço a prescrição intercorrente", None, None) == "PRESCRITO"
     assert pistas.resultado_por_palavras("decido pela homologação", 1000, 2000) == "HOMOLOGADO MAJORADO"

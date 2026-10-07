@@ -57,6 +57,12 @@ def autos(dsn: str) -> list[dict]:
         return list(con.execute(SQL_AUTOS))
 
 
+def unidades(dsn: str) -> list[str]:
+    """Nomes oficiais das UCs (tabela unidades, vinda do CNUC), para casar o nome lido."""
+    with _conectar(dsn) as con:
+        return [n for (n,) in con.execute("SELECT nome FROM fiscalizacao.unidades ORDER BY nome")]
+
+
 def _simples(valor):
     """Valores do Postgres em tipos que vão para JSON e CSV sem surpresa."""
     if isinstance(valor, Decimal):

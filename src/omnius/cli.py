@@ -590,6 +590,17 @@ def _processar_um(numero: str, chaves: list[str], dados: str) -> tuple[str, int,
 
 
 @app.command()
+def referencias() -> None:
+    """Exporta do GAIJUL as listas de referência da extração (nomes oficiais de UC)."""
+    cfg = carregar()
+    pasta = cfg.dados / "referencia"
+    pasta.mkdir(parents=True, exist_ok=True)
+    nomes = gaijul.unidades(cfg.gaijul_dsn)
+    (pasta / "unidades.json").write_text(json.dumps(nomes, ensure_ascii=False, indent=0), encoding="utf-8")
+    typer.echo(f"{len(nomes)} UCs em {pasta / 'unidades.json'}")
+
+
+@app.command()
 def processar(
     paralelo: Annotated[int, typer.Option(help="Processos do PC trabalhando ao mesmo tempo.")] = 8,
     refazer: Annotated[bool, typer.Option(help="Refaz mesmo os que não mudaram.")] = False,
