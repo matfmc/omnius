@@ -15,6 +15,8 @@ from omnius.sei import formatar_processo
     ("Certidão de Trânsito em Julgado - 2° instância 023914008", "transito_em_julgado"),
     ("Certidão Trânsito em Julgado 1ª Instância 10254904", "transito_em_julgado"),
     ("Decisão 73 (19519899)", "decisao_outra"),
+    ("Decisão da Presidencia 167 (023000001)", "julgamento_2a"),
+    ("JULGAMENTO - INSTÂNCIA 12 (023000002)", "julgamento_1a"),
     ("Despacho Decisório 5 (4719088)", "decisao_outra"),
     ("Termo de Embargo S46YPORR (19165517)", "embargo"),
     ("Requerimento Requerimento de baixa de embargo (021445380)", "embargo"),

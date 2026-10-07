@@ -1,49 +1,111 @@
 """Extração por regex: o que é determinístico nos títulos e nos textos.
 
-Sai um Registro parcial, com evidência em cada valor, que serve de linha de base
-(quanto a regex acerta sozinha) e de pista para o LLM. Fontes:
-  - títulos da árvore: códigos de termos, ordem de fiscalização, nº do auto;
-  - Resumo da Coordenação de Arrecadação: formulário rótulo -> valor;
-  - decisões: data e autor da assinatura, unidade no cabeçalho, nº SEI;
-  - auto de infração: CPF/CNPJ, valor e artigo (OCR: confiança média).
-O resultado do julgamento sai de palavras-chave no dispositivo, com confiança
-média; a leitura fina fica para o LLM.
+Sai um Registro parcial, com evidência em cada valor, que serve de base para a
+leitura pelo Claude Code e para medir o quanto a regex já resolve. As regras
+vêm do gabarito (docs/gabarito.md) e dos relatórios de padrões da leitura
+(dados/extracao/claude/padroes-lote*.md). Fontes, da mais confiável à menos:
+  - títulos da árvore: nº do auto, códigos de termos, ordem de fiscalização;
+  - formulários lidos pelo rótulo (Relatório Circunstanciado, Parecer, Resumo
+    da COARR) e o cabeçalho das decisões (INTERESSADO, CPF, AUTO DE INFRAÇÃO, UC);
+  - frases-modelo das decisões ("lavrado em ..., com enquadramento no artigo ...,
+    e a seguinte descrição: '...'");
+  - decisões: instância, resultado pelo dispositivo, data e unidade;
+  - auto de infração (OCR): CPF/CNPJ, valor e artigo, com confiança média.
 """
 from __future__ import annotations
 
+import json
 import re
-from datetime import datetime
+from datetime import date, datetime
 
 from .classificar import normalizar
 from .esquema import Auto, Evidencia, Julgamento, Registro, Termo
 from .pacote import Pacote
 
-_TERMO = re.compile(
-    r"^Termo de (Embargo|Apreens[ãa]o|Demoli[çc][ãa]o|Destrui[çc][ãa]o|Inutiliza[çc][ãa]o|Guarda|"
-    r"Dep[óo]sito)\b[^A-Za-z0-9(]*(?:N[º°o]\.?\s*)?([A-Za-z0-9][A-Za-z0-9\-]{3,})", re.I)
+# --- padrões gerais ---------------------------------------------------------
+
 _TIPO_TERMO = {"embargo": "EMBARGO", "apreensao": "APREENSAO", "demolicao": "DEMOLICAO",
                "destruicao": "DESTRUICAO", "inutilizacao": "DESTRUICAO", "guarda": "GUARDA",
                "deposito": "GUARDA"}
-_ORDEM = re.compile(r"^Ordem de Fiscaliza[çc][ãa]o\s+(?:N[º°o]\.?\s*)?([A-Z]{0,3}\d{4,})\b", re.I)
+_NOME_TERMO = (r"(Embargo|Apreens[ãa]o|Demoli[çc][ãa]o|Destrui[çc][ãa]o|Inutiliza[çc][ãa]o|"
+               r"Guarda(?:\s+(?:e|ou)\s+Dep[óo]sito)?|Dep[óo]sito)")
+# Código do termo: papel "026368-A", "026368/A", "15604 A"; eletrônico "MYJGDXQ7".
+_CODIGO = r"(?:N[º°o.]*\s*)?(?:(\d{4,6})\s*[-/ ]\s*([A-Z])\b|([A-Z0-9]{8})\b)"
+_TERMO_TITULO = re.compile(r"^Termo de " + _NOME_TERMO + r"\b[^A-Za-z0-9(]*" + _CODIGO, re.I)
+_TERMO_TEXTO = re.compile(r"\bTermo de " + _NOME_TERMO + r"\s*" + _CODIGO, re.I)
+_ORDEM = re.compile(r"^Ordem de Fiscaliza[çc][ãa]o\s+(?:N[º°o]\.?\s*)?([A-Z]{0,3}\d{4,}(?:/\d{4})?)\b", re.I)
 _AUTO_TITULO = re.compile(r"^(?:Auto de Infra[çc][ãa]o|Anexo Multa)\b\D*?(?:N[º°o]\.?\s*)?"
                           r"(\d{4,6})[\s\-/]*([A-Z])\b|^(?:Auto de Infra[çc][ãa]o|Anexo Multa)\s+([A-Z0-9]{8})\b", re.I)
-_ASSINATURA = re.compile(r"assinado eletronicamente por\s+(.+?)\s*,\s*(.+?)\s*,\s*em\s+(\d{2}/\d{2}/\d{4})",
-                         re.I | re.S)
+# Assinatura do SEI: nome e cargo separados por vírgula ou quebra de linha.
+_ASSINATURA = re.compile(r"assinado eletronicamente por\s+(.{3,120}?)\s*[,\n]\s*(.{2,90}?)\s*,?\s*em\s+"
+                         r"(\d{2}/\d{2}/\d{4})", re.I | re.S)
+_MESES = {m: i for i, m in enumerate(["janeiro", "fevereiro", "marco", "abril", "maio", "junho", "julho",
+                                      "agosto", "setembro", "outubro", "novembro", "dezembro"], 1)}
+_DATA_EXTENSO = re.compile(r"\b(\d{1,2})\s*(?:º|°|o)?\s+de\s+([a-z]+)\s+de\s+(\d{4})\b")
+_DATA = re.compile(r"\b(\d{1,2})\s*[./]\s*(\d{1,2})\s*[./]\s*(\d{4})\b")
 _REAIS = re.compile(r"R\$\s*([\d.]+,\d{2})")
-_ARTIGO = re.compile(r"\bart(?:igo)?\.?\s*(\d{2,3})\b", re.I)
+_ARTIGO = re.compile(r"\bart(?:igo)?s?\.?\s*(?:n[ºo°]\.?\s*)?(\d{2,3})\b", re.I)
 _CPF = re.compile(r"\b(\d{3}\.\d{3}\.\d{3}-\d{2})\b")
 _CNPJ = re.compile(r"\b(\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2})\b")
-_GR = re.compile(r"ger[eê]ncia regional\s*(?:n[ºo°]\s*)?(\d)|\bGR\s*-?\s*(\d)\b", re.I)
+_ITEM = re.compile(r"^\d+(\.\d+)+\.?\s")  # "2.6. Enquadramento ..."
 
+
+def _data_iso(texto: str) -> str | None:
+    """dd/mm/aaaa ou dd.mm.aaaa -> aaaa-mm-dd (None se não for data válida)."""
+    m = _DATA.search(texto or "")
+    if not m:
+        return None
+    try:
+        return date(int(m[3]), int(m[2]), int(m[1])).isoformat()
+    except ValueError:
+        return None
+
+
+def _data_por_extenso(texto: str) -> str | None:
+    """A última data por extenso ("13 de maio de 2015"), do fecho de decisão em papel."""
+    achadas = list(_DATA_EXTENSO.finditer(normalizar(texto)))
+    for m in reversed(achadas):
+        mes = _MESES.get(m[2])
+        if mes:
+            try:
+                return date(int(m[3]), mes, int(m[1])).isoformat()
+            except ValueError:
+                continue
+    return None
+
+
+def _reais(texto: str) -> float:
+    return float(texto.replace(".", "").replace(",", "."))
+
+
+def _trecho(texto: str, inicio: int, fim: int, folga: int = 60) -> str:
+    return re.sub(r"\s+", " ", texto[max(0, inicio - folga):fim + folga]).strip()[:300]
+
+
+def _codigo_termo(m) -> str:
+    """Código do termo no formato do gabarito: '026368-A' ou 'MYJGDXQ7'."""
+    return f"{m[2]}-{m[3].upper()}" if m[2] else m[4].upper()
+
+
+def _ident(texto: str) -> str:
+    return re.sub(r"[^0-9A-Z]", "", (texto or "").upper()).lstrip("0")
+
+
+# --- artigos e UC ------------------------------------------------------------
 
 def artigo_do_decreto(texto: str):
     """O primeiro artigo que é infração do Decreto 6.514/2008 (arts. 24 a 93),
-    pulando os da Lei 9.605 (o art. 70 dela aparece em quase todo auto)."""
+    pulando os da Lei 9.605 (o art. 70 dela aparece em quase todo auto), os de
+    Instrução Normativa e os de outro decreto."""
     for m in _ARTIGO.finditer(texto):
         n = int(m[1])
-        depois = normalizar(texto[m.end():m.end() + 40])
-        if 24 <= n <= 93 and not re.match(r"\W*(da |do )?lei\b|\W*(da |do )?l\.? ?9\.?605", depois):
-            return m
+        depois = normalizar(texto[m.end():m.end() + 60])
+        if not 24 <= n <= 93:
+            continue
+        if re.match(r"\W*(,\s*\w+\s*)?(da |do )?(lei\b|l\.? ?9\.?605|instrucao normativa|in\b|decreto (n\W*)?3\.?179)",
+                    depois):
+            continue
+        return m
     return None
 
 
@@ -69,10 +131,8 @@ def canonizar_uc(nome: str) -> str | None:
     if _UCS is None:
         from .config import carregar
         arquivo = carregar().dados / "referencia" / "unidades.json"
-        _UCS = []
-        if arquivo.exists():
-            import json
-            _UCS = [(n, _palavras_uc(n)) for n in json.loads(arquivo.read_text(encoding="utf-8"))]
+        _UCS = [(n, _palavras_uc(n)) for n in json.loads(arquivo.read_text(encoding="utf-8"))] \
+            if arquivo.exists() else []
     alvo = _palavras_uc(nome)
     if not alvo or not _UCS:
         return None
@@ -86,102 +146,431 @@ def canonizar_uc(nome: str) -> str | None:
     return melhor if nota >= 0.6 else None
 
 
-def _data_iso(dd_mm_aaaa: str) -> str | None:
-    try:
-        return datetime.strptime(dd_mm_aaaa, "%d/%m/%Y").date().isoformat()
-    except ValueError:
-        return None
+def _uc_e_uf(valor: str) -> tuple[str, str | None]:
+    """'Parque Nacional de Brasília/DF' -> ('Parque Nacional de Brasília', 'DF')."""
+    m = re.search(r"\s*[/-]\s*([A-Z]{2})\s*\.?$", valor.strip())
+    if m:
+        return valor[:m.start()].strip(), m[1]
+    return valor.strip(), None
 
 
-def _reais(texto: str) -> float:
-    return float(texto.replace(".", "").replace(",", "."))
-
-
-def _trecho(texto: str, inicio: int, fim: int, folga: int = 60) -> str:
-    return re.sub(r"\s+", " ", texto[max(0, inicio - folga):fim + folga]).strip()[:300]
-
+# --- decisões ----------------------------------------------------------------
 
 def unidade_do_cabecalho(texto: str, instancia: int) -> str | None:
-    cabeca = normalizar(texto[:800])
+    cabeca = normalizar(texto[:1200])
     if instancia == 2:
-        if "diretoria de criacao e manejo" in cabeca:
+        if "diretoria de criacao e manejo" in cabeca or "diman" in cabeca:
             return "Diretoria de Criação e Manejo de Unidades de Conservação"
-        if "presidencia" in cabeca or "gabinete da presidencia" in cabeca:
+        if "presidencia" in cabeca or "presidente" in cabeca:
             return "Presidência do ICMBio"
         return None
-    if "ejuni" in cabeca:
+    if re.search(r"\bejuni\b|\beijai\b|equipe de instrucao (processual )?e julgamento", cabeca):
         return "EJUNI"
-    m = _GR.search(texto[:800])
+    m = re.search(r"gerencia regional\s*(?:n\W*)?(\d)|\bgr\s*-?\s*(\d)\b", cabeca)
     if m:
         return f"GR{m[1] or m[2]}"
-    m = re.search(r"coordena[cç][aã]o regional\s*(?:n[ºo°]\s*)?(\d+)|\bCR\s*-?\s*(\d+)\b", texto[:800], re.I)
+    m = re.search(r"coordenacao regional\s*(?:n\W*|da\s+)?(\d+)|\bcr\s*-?\s*(\d+)\b", cabeca)
     if m:
-        return f"CR{m[1] or m[2]}"
+        cr = f"CR{m[1] or m[2]}"
+        return f"{cr} Colegiado" if "colegiado" in cabeca else cr
     return None
+
+
+def _achou(t: str, padrao: str, negavel: bool = True) -> bool:
+    """Busca no texto normalizado, ignorando ocorrências negadas logo antes
+    ('não está consumada pela prescrição', 'não ocorreu prescrição')."""
+    for m in re.finditer(padrao, t):
+        if negavel and re.search(r"\b(nao|nem|sem|inexist\w*|afast\w*)\b[^.;]{0,60}$", t[max(0, m.start() - 70):m.start()]):
+            continue
+        return True
+    return False
 
 
 def resultado_por_palavras(texto: str, valor_lavrado: float | None, valor_julgado: float | None) -> str | None:
     t = normalizar(texto)
-    if re.search(r"prescri\w* (intercorrente|da pretensao)|reconhec\w* a prescri|declar\w* a prescri", t):
+    if _achou(t, r"extin\w* da punibilidade"):
+        return "EXTINÇÃO DE PUNIBILIDADE"
+    if _achou(t, r"(reconhec|declar|pronunci|decret)\w* (a |da )?(ocorrencia (da )?)?prescri|"
+                 r"prescri\w* (da pretensao|intercorrente|qu[ie]nquenal)|pela prescricao"):
         return "PRESCRITO"
-    if re.search(r"nao conhec\w* (o|do) recurso|recurso nao conhecido|intempestiv", t) and "recurso" in t:
+    if _achou(t, r"nao conhec\w* (d?o )?recurso|recurso nao (foi )?conhecido|inadmit\w* (o )?recurso"):
         return "RECURSO INADMITIDO"
-    if re.search(r"\bdecid\w*.{0,80}\bcancel|\bcancel\w* o auto", t):
+    if _achou(t, r"cancelamos o auto|auto de infracao cancelado|decid\w*.{0,80}\bcancel|\bcancel\w* o auto"):
         return "CANCELADO"
-    if re.search(r"\bdecid\w*.{0,80}\banul|\banul\w* o auto", t):
+    if _achou(t, r"declar\w* (a )?nul|declaro nul|pela anulacao|nulidade do auto|decid\w*.{0,80}\banul|"
+                 r"\banul\w* o auto"):
         return "ANULADO"
-    if "homolog" in t or "manutencao da decisao" in t or "decisao mantida" in t:
+    if re.search(r"homolog|julgo procedente|manutencao da decisao|decisao mantida|mantenho a decisao|"
+                 r"pela procedencia do auto", t):
         if valor_lavrado is not None and valor_julgado is not None:
             if valor_julgado > valor_lavrado:
                 return "HOMOLOGADO MAJORADO"
             if valor_julgado < valor_lavrado:
                 return "HOMOLOGADO PARCIALMENTE"
+        fim = t[int(len(t) * 0.5):]
+        if re.search(r"majora|agravante|em triplo|em dobro|elevando o valor", fim):
+            return "HOMOLOGADO MAJORADO"
+        if re.search(r"minora|reduzi\w* (o valor )?(da )?multa|reducao (do valor )?da multa|adequando o valor", fim):
+            return "HOMOLOGADO PARCIALMENTE"
         return "HOMOLOGADO"
     return None
 
+
+def instancia_da_peca(categoria: str | None, texto: str) -> int | None:
+    """A que instância uma peça decisória pertence (None = não é julgamento)."""
+    t = normalizar(texto[:3000])
+    tudo = normalizar(texto)
+    if "reconsidera" in t and categoria != "julgamento_1a":
+        return None
+    if re.search(r"(julgamento|auto de infracao) em (segunda|2a|2o) instancia|julgamento de (segunda|2a) instancia", t):
+        return 2
+    if categoria == "julgamento_2a":
+        return 2
+    if categoria == "julgamento_1a":
+        return 1
+    if categoria in ("decisao_outra", "ata_julgamento"):
+        if unidade_do_cabecalho(texto, 2) and "recurso" in tudo:
+            return 2
+        if re.search(r"colegiado de julgamento|julgamento.{0,60}(primeira|1a) instancia|"
+                     r"coordenacao regional|coordenador regional", t):
+            return 1
+    return None
+
+
+def situacao_medida(texto: str, raiz: str) -> str | None:
+    """O que a decisão fez com o embargo/apreensão, pelo verbo perto da palavra.
+    Anular o *termo de guarda/depósito* não é cancelar a apreensão."""
+    t = normalizar(texto)
+    for m in re.finditer(raiz, t):
+        janela = t[max(0, m.start() - 120):m.end() + 120]
+        if raiz == "apreens" and re.search(r"termo de (guarda|deposito)", janela) and \
+                not re.search(r"homolog|mantenho|mantid", janela):
+            continue
+        if re.search(r"levant|desembarg|liberad|liberac", janela) and raiz == "embarg":
+            return "LEVANTADO"
+        if re.search(r"cancel", janela):
+            return "CANCELADO"
+        if re.search(r"revog", janela):
+            return "REVOGADO"
+        if re.search(r"homolog|mantid|manten|mantem|manutencao", janela):
+            return "MANTIDO"
+    return None
+
+
+# --- formulários e cabeçalhos ------------------------------------------------
+
+def _valor_do_rotulo(linhas: list[str], i: int) -> str | None:
+    """Valor de um rótulo na linha i: depois de ':' na mesma linha, ou a próxima
+    linha com conteúdo (pulando ':' e '-' sozinhos)."""
+    linha = linhas[i]
+    if ":" in linha:
+        resto = linha.split(":", 1)[1].strip(" .-")
+        if len(resto) >= 2:
+            return resto
+    for j in range(i + 1, min(i + 4, len(linhas))):
+        v = linhas[j].strip()
+        if v and v not in (":", "-", "–", "X", "x"):
+            return v.lstrip(": ").strip()
+    return None
+
+
+# (campo, rótulo no início da linha normalizada)
+_ROTULOS = [
+    ("autuado", r"^(\d+(\.\d+)*\.?\s*)?(nome do autuado|interessad[oa]|autuad[oa])\b\s*:?"),
+    ("documento", r"^(\d+(\.\d+)*\.?\s*)?(cpf\s*(ou|/)\s*cnpj|cpf|cnpj)\b"),
+    ("numero_ai", r"^(\d+(\.\d+)*\.?\s*)?(numero e serie do auto|auto de infracao)\b(\s*n\W*)?\s*:"),
+    ("uc", r"^(\d+(\.\d+)*\.?\s*)?unidade de conservacao( e estado)?\b"),
+    ("desc_ai", r"^(\d+(\.\d+)*\.?\s*)?descricao da infracao"),
+    ("artigo_1", r"^(\d+(\.\d+)*\.?\s*)?enquadramento principal"),
+    ("artigo_2", r"^(\d+(\.\d+)*\.?\s*)?enquadramentos? subsidiari"),
+    ("data_lavratura", r"^(\d+(\.\d+)*\.?\s*)?data de lavratura|^autuacao$"),
+    ("valor_multa", r"^(\d+(\.\d+)*\.?\s*)?(indicacao de sancao pecuniaria|valor da multa indicada|"
+                    r"valor do auto lavrado)"),
+    ("desc_sancao", r"^(\d+(\.\d+)*\.?\s*)?descrever o que foi apreendido"),
+]
+_FRASES = [
+    # (campo, padrão no texto original de linhas juntadas, grupo)
+    ("data_lavratura", re.compile(r"lavrad[oa]\s+em\s+(\d{1,2}\s*[./]\s*\d{1,2}\s*[./]\s*\d{4})", re.I)),
+    ("desc_ai", re.compile(r"(?:a seguinte descri[çc][ãa]o|fato descrito pelo agente autuante|narrativa no campo \d+)"
+                           r"\s*:?\s*[\"“”']\s*(.{10,900}?)\s*[\"”“']", re.I | re.S)),
+]
+_FRASE_ARTIGOS = re.compile(r"com enquadramento n[oa]s?\s+art(?:igo)?s?\.?\s*(?:n[ºo°]\.?\s*)?(\d{2,3})"
+                            r"(?:[^.;]{0,50}?\b(?:e|c/c)\s+(?:o\s+)?(?:art(?:igo)?\.?\s*)?(\d{2,3}))?", re.I)
+_FRASE_IMPUTADA = re.compile(r"imputad[oa] a\s+([A-ZÀ-Ú][^,\n]{3,100}),\s*em\s+(\d{1,2}[./]\d{1,2}[./]\d{4})", re.I)
+_FRASE_MUNICIPIO = re.compile(r"munic[ií]pio de\s+([A-ZÀ-Ú][A-Za-zÀ-ú' ]{2,40}?)(?:\s*[-/]\s*([A-Z]{2}))?"
+                              r"(?=[.,;)]|\s+(?:no|na|em|e)\b)")
+
+
+def _medidas_cautelares(linhas: list[str]) -> dict[str, bool] | None:
+    """Item 3.4 do Relatório Circunstanciado: o 'X' vem na linha antes da opção."""
+    for i, l in enumerate(linhas):
+        if "medidas administrativas cautelares" in normalizar(l):
+            marcadas, opcoes = set(), []
+            for j in range(i + 1, min(i + 20, len(linhas))):
+                n = normalizar(linhas[j])
+                if _ITEM.match(linhas[j]) or n.startswith("3.4.1"):
+                    break
+                if n in ("x", "xx"):
+                    continue
+                opcoes.append(n)
+                if normalizar(linhas[j - 1]) in ("x", "xx"):
+                    marcadas.add(n)
+            if not opcoes:
+                return None
+            if any(o.startswith("nenhuma") for o in marcadas):
+                return {"embargo": False, "apreensao": False, "demolicao": False, "destruicao": False}
+            if not marcadas:
+                return None
+            saida = {}
+            for campo, raiz in (("embargo", "embargo"), ("apreensao", "apreensao"),
+                                ("demolicao", "demolicao"), ("destruicao", "destruicao")):
+                saida[campo] = any(o.startswith(raiz) for o in marcadas)
+            return saida
+    return None
+
+
+def _formulario(texto: str, p, auto: dict, evid) -> None:
+    """Rótulos dos formulários e do cabeçalho das decisões, e as frases-modelo."""
+    linhas = [l.strip() for l in texto.splitlines() if l.strip()]
+    confianca = "alta" if p.categoria in ("relatorio_circunstanciado", "resumo") else "media"
+
+    def por(campo, valor, trecho):
+        auto[campo] = valor
+        evid(f"auto.{campo}", p.sei, p.titulo, trecho[:300], confianca)
+
+    for i, l in enumerate(linhas):
+        n = normalizar(l)
+        for campo, rotulo in _ROTULOS:
+            achado = re.search(rotulo, n)
+            if not achado:
+                continue
+            # Rótulo de verdade: a linha é só o rótulo, ou ele vem seguido de ':', ou é
+            # item numerado curto ("2.2. CPF ou CNPJ do autuado"). "Interessado foi
+            # notificado..." não conta.
+            resto = n[achado.end():].strip()
+            if resto and not resto.startswith(":") and not (re.match(r"^\d", n) and len(resto) <= 30) \
+                    and ":" not in n[:achado.end() + 2]:
+                continue
+            v = _valor_do_rotulo(linhas, i)
+            if not v:
+                continue
+            nv = normalizar(v)
+            trecho = f"{l} {v}"
+            if campo == "autuado" and "autuado" not in auto:
+                if "desconhecid" in nv:
+                    auto.setdefault("conhecimento_autoria", "DESCONHECIDA")
+                    evid("auto.conhecimento_autoria", p.sei, p.titulo, trecho, confianca)
+                elif re.match(r"^[a-z]", nv) and len(v) < 120 and not re.search(r"\d{3}", v):
+                    por("autuado", v.strip(" ."), trecho)
+            elif campo == "documento" and "documento" not in auto and "*" not in v:
+                d = re.sub(r"\D", "", v)
+                if len(d) in (11, 14):
+                    por("documento", d, trecho)
+                    por("tipo_documento", "CPF" if len(d) == 11 else "CNPJ", trecho)
+            elif campo == "numero_ai" and "numero_ai" not in auto:
+                m = re.search(r"\b(\d{4,6})\s*[-/ ]\s*([A-Z])\b", v) or re.search(r"\b([A-Z0-9]{8})\b", v)
+                if m:
+                    por("numero_ai", m[1], trecho)
+                    if m.lastindex and m.lastindex > 1:
+                        por("serie", m[2].upper(), trecho)
+            elif campo == "uc" and "nome_uc" not in auto:
+                nome, uf = _uc_e_uf(v)
+                oficial = canonizar_uc(nome)
+                if oficial:
+                    por("nome_uc", oficial, trecho)
+                if uf and "uf" not in auto:
+                    por("uf", uf, trecho)
+            elif campo == "desc_ai" and "desc_ai" not in auto:
+                partes = []
+                for j in range(i + 1, min(i + 8, len(linhas))):
+                    if _ITEM.match(linhas[j]):
+                        break
+                    partes.append(linhas[j])
+                desc = " ".join(partes).strip(" \"“”'")
+                if len(desc) >= 15:
+                    por("desc_ai", desc, f"{l} {desc}")
+            elif campo in ("artigo_1", "artigo_2") and campo not in auto:
+                numeros = [int(x) for x in re.findall(r"\b(\d{2,3})\b", v) if 24 <= int(x) <= 93]
+                if numeros:
+                    por(campo, f"ART-{numeros[0]}", trecho)
+                    if campo == "artigo_1" and len(numeros) > 1 and "artigo_2" not in auto:
+                        por("artigo_2", f"ART-{numeros[1]}", trecho)
+            elif campo == "data_lavratura" and "data_lavratura" not in auto:
+                d = _data_iso(v)
+                if d:
+                    por("data_lavratura", d, trecho)
+            elif campo == "valor_multa" and "valor_multa" not in auto:
+                m = _REAIS.search(v) or _REAIS.search(" ".join(linhas[i:i + 3]))
+                if m:
+                    por("valor_multa", _reais(m[1]), trecho)
+            elif campo == "desc_sancao" and "desc_sancao" not in auto:
+                if len(v) >= 10 and not _ITEM.match(v):
+                    por("desc_sancao", v, trecho)
+
+    if p.categoria == "relatorio_circunstanciado":
+        medidas = _medidas_cautelares(linhas)
+        for campo, valor in (medidas or {}).items():
+            if campo not in auto:
+                por(campo, valor, "3.4. Medidas administrativas cautelares (caixa marcada)")
+
+    corrido = re.sub(r"\s*\n\s*", " ", texto)
+    for campo, rx in _FRASES:
+        if campo in auto:
+            continue
+        m = rx.search(corrido)
+        if m:
+            valor = _data_iso(m[1]) if campo == "data_lavratura" else m[1].strip()
+            if valor:
+                por(campo, valor, _trecho(corrido, m.start(), m.end(), 0))
+    m = _FRASE_ARTIGOS.search(corrido)
+    if m and "artigo_1" not in auto and 24 <= int(m[1]) <= 93:
+        por("artigo_1", f"ART-{int(m[1])}", _trecho(corrido, m.start(), m.end(), 0))
+        if m[2] and 24 <= int(m[2]) <= 93 and "artigo_2" not in auto:
+            por("artigo_2", f"ART-{int(m[2])}", _trecho(corrido, m.start(), m.end(), 0))
+    m = _FRASE_IMPUTADA.search(corrido)
+    if m:
+        if "autuado" not in auto:
+            por("autuado", m[1].strip(), _trecho(corrido, m.start(), m.end(), 0))
+        if "data_lavratura" not in auto and _data_iso(m[2]):
+            por("data_lavratura", _data_iso(m[2]), _trecho(corrido, m.start(), m.end(), 0))
+    if p.categoria in ("relatorio_circunstanciado", "julgamento_1a", "parecer") and "municipio" not in auto:
+        m = _FRASE_MUNICIPIO.search(corrido)
+        if m:
+            auto["municipio"] = m[1].strip()
+            evid("auto.municipio", p.sei, p.titulo, _trecho(corrido, m.start(), m.end(), 0), "media")
+            if m[2] and "uf" not in auto:
+                auto["uf"] = m[2]
+                evid("auto.uf", p.sei, p.titulo, _trecho(corrido, m.start(), m.end(), 0), "media")
+
+
+# --- Resumo da COARR ---------------------------------------------------------
+
+def _resumo(texto: str, p, auto: dict, valor_julgado: dict, do_resumo: dict, evid) -> None:
+    """Formulário do Resumo (COARR): cada rótulo numa linha e o valor na seguinte."""
+    linhas = [l.strip() for l in texto.splitlines() if l.strip()]
+
+    def depois(rotulo: str, n: int = 1) -> str | None:
+        for i, l in enumerate(linhas):
+            if normalizar(l).startswith(rotulo):
+                return linhas[i + n] if i + n < len(linhas) else None
+        return None
+
+    uc = depois("unidade de conservacao")
+    if uc and "nome_uc" not in auto:
+        auto["nome_uc"] = canonizar_uc(uc) or uc.upper()
+        evid("auto.nome_uc", p.sei, p.titulo, f"Unidade de Conservação {uc}")
+    nome = depois("nome/razao social")
+    if nome and "autuado" not in auto:
+        auto["autuado"] = nome
+        evid("auto.autuado", p.sei, p.titulo, f"Nome/razão social {nome}")
+    doc = depois("cpf/cnpj")
+    if doc and "documento" not in auto and "*" not in doc and len(re.sub(r"\D", "", doc)) in (11, 14):
+        digitos = re.sub(r"\D", "", doc)
+        auto["documento"] = digitos
+        auto["tipo_documento"] = "CNPJ" if len(digitos) == 14 else "CPF"
+        evid("auto.documento", p.sei, p.titulo, f"CPF/CNPJ {doc}")
+        evid("auto.tipo_documento", p.sei, p.titulo, f"CPF/CNPJ {doc}")
+    lavrado = depois("valor do auto lavrado")
+    if lavrado and "valor_multa" not in auto and _REAIS.search(lavrado):
+        auto["valor_multa"] = _reais(_REAIS.search(lavrado)[1])
+        evid("auto.valor_multa", p.sei, p.titulo, f"Valor do auto lavrado {lavrado}")
+    autuacao = depois("autuacao")
+    if autuacao and "data_lavratura" not in auto and _data_iso(autuacao):
+        auto["data_lavratura"] = _data_iso(autuacao)
+        evid("auto.data_lavratura", p.sei, p.titulo, f"Autuação {autuacao}")
+    for instancia, rotulo in ((1, "julgamento 1a instancia"), (2, "julgamento 2a instancia")):
+        for i, l in enumerate(linhas):
+            if normalizar(l).startswith(rotulo):
+                bloco = linhas[i + 1:i + 8]
+                d = next((_data_iso(x) for x in bloco[:2] if _data_iso(x)), None)
+                sei = next((re.sub(r"\D", "", x) for x in bloco[:3]
+                            if re.fullmatch(r"(SEI\s*)?\d{6,}", x.strip(), re.I)), None)
+                if d:
+                    do_resumo[f"data{instancia}"] = d
+                if sei:
+                    do_resumo[f"sei{instancia}"] = sei
+                for x in bloco:
+                    nx = normalizar(x)
+                    m = re.search(r"\bgr\s*-?\s*(\d)|coordenacao regional\s*n\W*\s*(\d+)", nx)
+                    if m and instancia == 1:
+                        do_resumo["gr"] = f"GR{m[1]}" if m[1] else f"CR{m[2]}"
+                break
+    for i, l in enumerate(linhas):
+        nl = normalizar(l)
+        if nl.startswith("valor do auto julgado") and _REAIS.search(" ".join(linhas[i:i + 2])):
+            instancia = 2 if re.search(r"\b2", nl) else 1
+            valor_julgado.setdefault(instancia, _reais(_REAIS.search(" ".join(linhas[i:i + 2]))[1]))
+        if nl.startswith("gerencia regional") and "gr" not in do_resumo:
+            m = re.search(r"(\d)", " ".join(linhas[i:i + 2]))
+            if m:
+                do_resumo["gr"] = f"GR{m[1]}"
+    artigo = depois("tipicidade")
+    if artigo and "artigo_1" not in auto:
+        numeros = [int(x) for x in re.findall(r"\b(\d{2,3})\b", artigo) if 24 <= int(x) <= 93]
+        if numeros:
+            auto["artigo_1"] = f"ART-{numeros[0]}"
+            evid("auto.artigo_1", p.sei, p.titulo, f"Tipicidade {artigo}", "media")
+
+
+# --- montagem ----------------------------------------------------------------
 
 def extrair(chave_ai: str, pacote: Pacote, arvore: list[dict]) -> Registro:
     auto: dict = {"processo": pacote.processo}
     termos: list[Termo] = []
     julgamentos: list[Julgamento] = []
     ev: list[Evidencia] = [Evidencia(campo="auto.processo", trecho=f"processo pesquisado {pacote.processo}")]
+    chave = _ident(re.sub(r"-X\d+$", "", chave_ai))
 
     def evid(campo: str, sei, titulo, trecho: str, confianca: str = "alta") -> None:
-        ev.append(Evidencia(campo=campo, sei=sei, titulo=titulo, trecho=trecho, confianca=confianca))
+        ev.append(Evidencia(campo=campo, sei=sei, titulo=titulo, trecho=trecho or campo, confianca=confianca))
+
+    vistos: set = set()
+
+    def termo(tipo_txt: str, codigo: str, sei, titulo, trecho, confianca="media") -> None:
+        tipo = _TIPO_TERMO.get(normalizar(tipo_txt).split()[0])
+        if tipo and (tipo, codigo) not in vistos and _ident(codigo) != chave:
+            vistos.add((tipo, codigo))
+            termos.append(Termo(tipo_termo=tipo, codigo=codigo))
+            evid(f"termos[{len(termos) - 1}]", sei, titulo, trecho, confianca)
 
     # Títulos da árvore
-    vistos = set()
     for d in arvore:
         titulo = d["titulo"]
-        m = _TERMO.match(titulo)
-        if m and not m[2].isdigit():
-            tipo = _TIPO_TERMO[normalizar(m[1])]
-            if (tipo, m[2].upper()) not in vistos:
-                vistos.add((tipo, m[2].upper()))
-                termos.append(Termo(tipo_termo=tipo, codigo=m[2]))
-                evid(f"termos[{len(termos) - 1}]", d.get("sei"), titulo, titulo, "media")
+        m = _TERMO_TITULO.match(titulo)
+        if m:
+            termo(m[1], _codigo_termo(m), d.get("sei"), titulo, titulo)
         m = _ORDEM.match(titulo)
         if m and "ordem_fisc" not in auto:
             auto["ordem_fisc"] = m[1]
             evid("auto.ordem_fisc", d.get("sei"), titulo, titulo, "media")
         m = _AUTO_TITULO.match(titulo)
         if m and "numero_ai" not in auto:
-            if m[1]:
-                auto["numero_ai"], auto["serie"] = m[1], m[2].upper()
-                evid("auto.serie", d.get("sei"), titulo, titulo, "media")
-            else:
-                auto["numero_ai"] = m[3].upper()
-            evid("auto.numero_ai", d.get("sei"), titulo, titulo, "media")
+            numero = m[1] or m[3]
+            # Só o auto desta chave: há processos com o PDF de outro auto.
+            if chave.startswith(_ident(numero)):
+                auto["numero_ai"] = numero if m[1] else numero.upper()
+                evid("auto.numero_ai", d.get("sei"), titulo, titulo, "media")
+                if m[1] and chave == _ident(numero + m[2]):
+                    auto["serie"] = m[2].upper()
+                    evid("auto.serie", d.get("sei"), titulo, titulo, "media")
 
-    # Peças: Resumo e auto primeiro (dão o valor lavrado e o julgado), decisões depois.
+    # Peças: formulários e Resumo primeiro (dados do auto e valores), decisões depois.
     valor_julgado: dict[int, float] = {}
-    do_resumo: dict[str, str] = {}  # data e GR do julgamento de 1ª, para decisão de papel
-    primeiro = {"resumo": 0, "auto_infracao": 1}
-    for p in sorted(pacote.pecas, key=lambda p: primeiro.get(p.categoria, 2)):
+    do_resumo: dict[str, str] = {}
+    ordem = {"relatorio_circunstanciado": 0, "resumo": 1, "parecer": 2, "auto_infracao": 3}
+    for p in sorted(pacote.pecas, key=lambda p: ordem.get(p.categoria, 4)):
         texto = p.texto
         if p.categoria == "resumo":
             _resumo(texto, p, auto, valor_julgado, do_resumo, evid)
-        elif p.categoria == "auto_infracao":
+        if p.categoria in ("relatorio_circunstanciado", "parecer", "resumo", "julgamento_1a", "julgamento_2a",
+                           "decisao_outra", "ata_julgamento", "despacho_saneador"):
+            _formulario(texto, p, auto, evid)
+        # Termos citados no meio do texto ficaram de fora: na medição contra o
+        # gabarito, eram em boa parte de outros autos do processo (48 sobras em 46 autos).
+        if p.categoria == "auto_infracao":
+            numero_titulo = _AUTO_TITULO.match(p.titulo)
+            if numero_titulo and not chave.startswith(_ident(numero_titulo[1] or numero_titulo[3])):
+                continue  # PDF de outro auto
             for rx, tipo in ((_CNPJ, "CNPJ"), (_CPF, "CPF")):
                 m = rx.search(texto)
                 if m and "documento" not in auto:
@@ -196,55 +585,82 @@ def extrair(chave_ai: str, pacote: Pacote, arvore: list[dict]) -> Registro:
             if m and "artigo_1" not in auto:
                 auto["artigo_1"] = f"ART-{int(m[1])}"
                 evid("auto.artigo_1", p.sei, p.titulo, _trecho(texto, m.start(), m.end()), "baixa")
-        elif p.categoria in ("julgamento_1a", "julgamento_2a", "decisao_outra"):
-            if p.categoria == "decisao_outra":
-                # "Decisão" genérica só conta como 2ª instância se for da Presidência ou da
-                # DIMAN e tratar de recurso; o resto (judicial, destinação de bens...) fica.
-                if not (unidade_do_cabecalho(texto, 2) and "recurso" in normalizar(texto)):
-                    continue
-                instancia = 2
-            else:
-                instancia = 1 if p.categoria == "julgamento_1a" else 2
-            if any(j.instancia == instancia for j in julgamentos):
-                continue
-            idx = len(julgamentos)
-            assinaturas = list(_ASSINATURA.finditer(texto))
-            data = _data_iso(assinaturas[-1][3]) if assinaturas else None
-            unidade = unidade_do_cabecalho(texto, instancia)
+
+    for p in pacote.pecas:
+        if p.categoria not in ("julgamento_1a", "julgamento_2a", "decisao_outra", "ata_julgamento"):
+            continue
+        instancia = instancia_da_peca(p.categoria, p.texto)
+        if instancia is None or any(j.instancia == instancia for j in julgamentos):
+            continue
+        _julgamento(p, instancia, auto, valor_julgado, do_resumo, julgamentos, evid)
+
+    # Julgamento que só aparece no Resumo (decisão sem texto ou restrita)
+    for instancia in (1, 2):
+        if do_resumo.get(f"data{instancia}") and not any(j.instancia == instancia for j in julgamentos):
             lavrado, julgado = auto.get("valor_multa"), valor_julgado.get(instancia)
-            resultado = resultado_por_palavras(texto, lavrado, julgado)
-            if not resultado:
-                continue
-            fonte_data = "assinatura"
-            if not data and instancia == 1 and do_resumo.get("data"):
-                data, fonte_data = do_resumo["data"], "resumo"
-            if not unidade and instancia == 1 and do_resumo.get("gr"):
-                unidade = do_resumo["gr"]
-            mudou_valor = julgado is not None and lavrado is not None and julgado != lavrado
-            sit_embargo, sit_apreensao = situacao_medida(texto, "embarg"), situacao_medida(texto, "apreens")
+            resultado = "HOMOLOGADO"
+            if lavrado is not None and julgado is not None:
+                resultado = ("HOMOLOGADO MAJORADO" if julgado > lavrado else
+                             "HOMOLOGADO PARCIALMENTE" if julgado < lavrado else "HOMOLOGADO")
+            idx = len(julgamentos)
+            sei = do_resumo.get(f"sei{instancia}")
             julgamentos.append(Julgamento(
-                instancia=instancia, resultado=resultado, data_julgamento=data, unidade_julgamento=unidade,
-                valor_multa=julgado if mudou_valor else None, situacao_embargo=sit_embargo,
-                situacao_apreensao=sit_apreensao, observacao=f"Decisão SEI nº {p.sei} ({p.titulo})"))
-            if mudou_valor:
-                evid(f"julgamentos[{idx}].valor_multa", p.sei, "Resumo", f"Valor do auto julgado R$ {julgado}", "media")
-            evid(f"julgamentos[{idx}].resultado", p.sei, p.titulo, texto[-1500:][:300], "media")
-            evid(f"julgamentos[{idx}].observacao", p.sei, p.titulo, p.titulo)
-            for campo, valor in (("situacao_embargo", sit_embargo), ("situacao_apreensao", sit_apreensao)):
-                if valor:
-                    evid(f"julgamentos[{idx}].{campo}", p.sei, p.titulo, valor, "media")
-            if data and fonte_data == "assinatura":
-                a = assinaturas[-1]
-                evid(f"julgamentos[{idx}].data_julgamento", p.sei, p.titulo, _trecho(texto, a.start(), a.end(), 0))
-            elif data:
-                evid(f"julgamentos[{idx}].data_julgamento", None, "Resumo", f"Julgamento 1a instância {data}", "media")
-            if unidade:
-                evid(f"julgamentos[{idx}].unidade_julgamento", p.sei, p.titulo, texto[:300], "media")
+                instancia=instancia, resultado=resultado, data_julgamento=do_resumo[f"data{instancia}"],
+                unidade_julgamento=do_resumo.get("gr") if instancia == 1 else None,
+                valor_multa=julgado if julgado is not None and lavrado is not None and julgado != lavrado else None,
+                observacao=f"Decisão SEI nº {sei} (segundo o Resumo)" if sei else "Segundo o Resumo da COARR"))
+            trecho = f"Julgamento {instancia}a instância {do_resumo[f'data{instancia}']}"
+            for campo in ("resultado", "data_julgamento", "observacao"):
+                evid(f"julgamentos[{idx}].{campo}", None, "Resumo", trecho, "media")
+            if instancia == 1 and do_resumo.get("gr"):
+                evid(f"julgamentos[{idx}].unidade_julgamento", None, "Resumo", do_resumo["gr"], "media")
+            if julgamentos[idx].valor_multa is not None:
+                evid(f"julgamentos[{idx}].valor_multa", None, "Resumo", f"Valor do auto julgado {julgado}", "media")
 
     _derivados(auto, termos, julgamentos, evid)
     campos_auto = {k: v for k, v in auto.items() if k in Auto.model_fields}
     return Registro(chave_ai=chave_ai, processo_pesquisado=pacote.processo, auto=Auto(**campos_auto),
                     termos=termos, julgamentos=julgamentos, evidencias=ev)
+
+
+def _julgamento(p, instancia: int, auto: dict, valor_julgado: dict, do_resumo: dict,
+                julgamentos: list, evid) -> None:
+    texto = p.texto
+    lavrado, julgado = auto.get("valor_multa"), valor_julgado.get(instancia)
+    resultado = resultado_por_palavras(texto, lavrado, julgado)
+    if not resultado:
+        return
+    idx = len(julgamentos)
+    assinaturas = [a for a in _ASSINATURA.finditer(texto)]
+    data, fonte = (_data_iso(assinaturas[-1][3]), "assinatura") if assinaturas else (None, None)
+    if not data:
+        data, fonte = _data_por_extenso(texto[-1500:]), "fecho"
+    if not data and instancia == 1 and do_resumo.get("data1"):
+        data, fonte = do_resumo["data1"], "resumo"
+    unidade = unidade_do_cabecalho(texto, instancia)
+    if not unidade and instancia == 1 and do_resumo.get("gr"):
+        unidade = do_resumo["gr"]
+    mudou_valor = julgado is not None and lavrado is not None and julgado != lavrado
+    sit_embargo, sit_apreensao = situacao_medida(texto, "embarg"), situacao_medida(texto, "apreens")
+    julgamentos.append(Julgamento(
+        instancia=instancia, resultado=resultado, data_julgamento=data, unidade_julgamento=unidade,
+        valor_multa=julgado if mudou_valor else None, situacao_embargo=sit_embargo,
+        situacao_apreensao=sit_apreensao, observacao=f"Decisão SEI nº {p.sei} ({p.titulo})"))
+    if mudou_valor:
+        evid(f"julgamentos[{idx}].valor_multa", p.sei, "Resumo", f"Valor do auto julgado R$ {julgado}", "media")
+    evid(f"julgamentos[{idx}].resultado", p.sei, p.titulo, texto[-1500:][:300], "media")
+    evid(f"julgamentos[{idx}].observacao", p.sei, p.titulo, p.titulo)
+    for campo, valor in (("situacao_embargo", sit_embargo), ("situacao_apreensao", sit_apreensao)):
+        if valor:
+            evid(f"julgamentos[{idx}].{campo}", p.sei, p.titulo, valor, "media")
+    if data:
+        if fonte == "assinatura":
+            a = assinaturas[-1]
+            evid(f"julgamentos[{idx}].data_julgamento", p.sei, p.titulo, _trecho(texto, a.start(), a.end(), 0))
+        else:
+            evid(f"julgamentos[{idx}].data_julgamento", p.sei, p.titulo, f"data pelo {fonte}: {data}", "media")
+    if unidade:
+        evid(f"julgamentos[{idx}].unidade_julgamento", p.sei, p.titulo, texto[:300], "media")
 
 
 # Seções do Decreto 6.514/2008, como o GAIJUL grava em tipo_infracao.
@@ -258,22 +674,6 @@ SECOES = [
 ]
 _SANCAO_DO_TERMO = {"EMBARGO": "embargo", "APREENSAO": "apreensao", "DEMOLICAO": "demolicao",
                     "DESTRUICAO": "destruicao", "GUARDA": "guarda"}
-
-
-def situacao_medida(texto: str, raiz: str) -> str | None:
-    """O que a decisão fez com o embargo/apreensão, pelo verbo perto da palavra."""
-    t = normalizar(texto)
-    for m in re.finditer(raiz, t):
-        janela = t[max(0, m.start() - 120):m.end() + 120]
-        if re.search(r"levant|desembarg|liberad|liberac", janela) and raiz == "embarg":
-            return "LEVANTADO"
-        if re.search(r"cancel", janela):
-            return "CANCELADO"
-        if re.search(r"revog", janela):
-            return "REVOGADO"
-        if re.search(r"homolog|mantid|manten|mantem|manutencao", janela):
-            return "MANTIDO"
-    return None
 
 
 def _derivados(auto: dict, termos: list, julgamentos: list, evid) -> None:
@@ -303,54 +703,9 @@ def _derivados(auto: dict, termos: list, julgamentos: list, evid) -> None:
         evid("auto.prescrito", None, None, prescrito.observacao or "julgamento PRESCRITO", "media")
         if prescrito.data_julgamento:
             auto["data_decisao_prescricao"] = prescrito.data_julgamento
-            evid("auto.data_decisao_prescricao", None, None, f"data do julgamento PRESCRITO {prescrito.data_julgamento}", "media")
+            evid("auto.data_decisao_prescricao", None, None,
+                 f"data do julgamento PRESCRITO {prescrito.data_julgamento}", "media")
         m = re.search(r"SEI nº (\d+)", prescrito.observacao or "")
         if m:
             auto["numero_decisao_prescricao"] = m[1]
             evid("auto.numero_decisao_prescricao", m[1], None, prescrito.observacao, "media")
-
-
-def _resumo(texto: str, p, auto: dict, valor_julgado: dict, do_resumo: dict, evid) -> None:
-    """Formulário do Resumo (COARR): cada rótulo numa linha e o valor na seguinte."""
-    linhas = [l.strip() for l in texto.splitlines() if l.strip()]
-
-    def depois(rotulo: str, n: int = 1) -> str | None:
-        for i, l in enumerate(linhas):
-            if normalizar(l).startswith(rotulo):
-                return linhas[i + n] if i + n < len(linhas) else None
-        return None
-
-    uc = depois("unidade de conservacao")
-    if uc and "nome_uc" not in auto:
-        auto["nome_uc"] = canonizar_uc(uc) or uc.upper()
-        evid("auto.nome_uc", p.sei, p.titulo, f"Unidade de Conservação {uc}")
-    nome = depois("nome/razao social")
-    if nome and "autuado" not in auto:
-        auto["autuado"] = nome
-        evid("auto.autuado", p.sei, p.titulo, f"Nome/razão social {nome}")
-    doc = depois("cpf/cnpj")
-    if doc and "documento" not in auto and re.sub(r"\D", "", doc):
-        digitos = re.sub(r"\D", "", doc)
-        auto["documento"] = digitos
-        auto["tipo_documento"] = "CNPJ" if len(digitos) == 14 else "CPF"
-        evid("auto.documento", p.sei, p.titulo, f"CPF/CNPJ {doc}")
-        evid("auto.tipo_documento", p.sei, p.titulo, f"CPF/CNPJ {doc}")
-    lavrado = depois("valor do auto lavrado")
-    if lavrado and "valor_multa" not in auto and _REAIS.search(lavrado):
-        auto["valor_multa"] = _reais(_REAIS.search(lavrado)[1])
-        evid("auto.valor_multa", p.sei, p.titulo, f"Valor do auto lavrado {lavrado}")
-    julgado = depois("valor do auto julgado")
-    if julgado and _REAIS.search(julgado):
-        valor_julgado[1] = _reais(_REAIS.search(julgado)[1])
-    data_1a = depois("julgamento 1a instancia")
-    if data_1a and re.fullmatch(r"\d{2}/\d{2}/\d{4}", data_1a):
-        do_resumo["data"] = _data_iso(data_1a)
-    gr = depois("gerencia regional")
-    if gr:
-        m = re.search(r"GR\s*-?\s*(\d)|(\d)", gr)
-        if m:
-            do_resumo["gr"] = f"GR{m[1] or m[2]}"
-    artigo = depois("tipicidade")
-    if artigo and re.search(r"\d+", artigo) and "artigo_1" not in auto:
-        auto["artigo_1"] = f"ART-{int(re.search(r'\d+', artigo)[0])}"
-        evid("auto.artigo_1", p.sei, p.titulo, f"Tipicidade {artigo}", "media")

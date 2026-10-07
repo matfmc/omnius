@@ -40,7 +40,7 @@ def test_termos_e_ordem_da_arvore():
               {"titulo": "Termo de Apreensão (19165530)", "sei": "19165530"},
               {"titulo": "Ordem de Fiscalização DF594770 (13619499)", "sei": "13619499"},
               {"titulo": "Auto de Infração 024809-A (5134592)", "sei": "5134592"}]
-    reg = pistas.extrair("X", Pacote(processo="1", texto=""), arvore)
+    reg = pistas.extrair("024809-A", Pacote(processo="1", texto=""), arvore)
     assert [(t.tipo_termo, t.codigo) for t in reg.termos] == [("EMBARGO", "S46YPORR"), ("EMBARGO", "IGIGIYOI")]
     assert reg.auto.ordem_fisc == "DF594770"
     assert (reg.auto.numero_ai, reg.auto.serie) == ("024809", "A")
@@ -81,7 +81,7 @@ def test_situacao_medida():
 def test_derivados():
     arvore = [{"titulo": "Auto de Infração 024809-A (5134592)", "sei": "5134592"},
               {"titulo": "Termo de Embargo S46YPORR (19165517)", "sei": "19165517"}]
-    reg = pistas.extrair("X", Pacote(processo="1", texto=""), arvore)
+    reg = pistas.extrair("024809-A", Pacote(processo="1", texto=""), arvore)
     assert reg.auto.origem == "PAPEL" and reg.auto.embargo is True
 
 

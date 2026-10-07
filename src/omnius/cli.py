@@ -650,24 +650,36 @@ def processar(
 
 
 @app.command("regex")
-def regex_cmd() -> None:
-    """Extração só por regex na amostra, avaliada contra o gabarito (linha de base)."""
+def regex_cmd(
+    referencia: Annotated[str, typer.Option(help="Contra o quê medir: gabarito, claude (a leitura) ou ambos.")] = "ambos",
+) -> None:
+    """Extração só por regex, avaliada contra o gabarito da amostra e/ou contra os
+    registros lidos pelo Claude Code (dados/extracao/claude)."""
     cfg = carregar()
     saida = cfg.dados / "extracao" / "regex"
     saida.mkdir(parents=True, exist_ok=True)
+    alvos: list[tuple[str, str, object]] = []  # (chave, processo, arquivo de referência)
+    if referencia in ("gabarito", "ambos"):
+        for a in _autos_com_pacote(cfg):
+            alvos.append((a["chave_ai"], a["numero"], arquivo_registro(cfg.dados / "gabarito", a["chave_ai"])))
+    if referencia in ("claude", "ambos"):
+        for f in sorted((cfg.dados / "extracao" / "claude").glob("*.json")):
+            reg = json.loads(f.read_text(encoding="utf-8"))
+            alvos.append((reg["chave_ai"], reg["processo_pesquisado"], f))
     todas = []
-    for a in _autos_com_pacote(cfg):
-        pasta = cfg.dados / "documentos" / a["numero"]
+    for chave, numero, ref_arq in alvos:
+        pasta = cfg.dados / "documentos" / numero
+        if not (pasta / "indice.json").exists():
+            continue
         p = pacote_mod.montar(pasta)
         arvore = json.loads((pasta / "indice.json").read_text(encoding="utf-8"))["documentos"]
-        reg = pistas_mod.extrair(a["chave_ai"], p, arvore)
-        arquivo_registro(saida, a["chave_ai"]).write_text(
+        reg = pistas_mod.extrair(chave, p, arvore)
+        arquivo_registro(saida, chave).write_text(
             json.dumps(reg.model_dump(), ensure_ascii=False, indent=2), encoding="utf-8")
-        gab = arquivo_registro(cfg.dados / "gabarito", a["chave_ai"])
-        if gab.exists():
-            ref = esquema.Registro.model_validate_json(gab.read_text(encoding="utf-8"))
-            todas += [{"chave_ai": a["chave_ai"], **l} for l in avaliacao_mod.avaliar(reg, ref)]
-    _mostrar_avaliacao(cfg, "regex", todas)
+        if ref_arq.exists():
+            ref = esquema.Registro.model_validate_json(ref_arq.read_text(encoding="utf-8"))
+            todas += [{"chave_ai": chave, **l} for l in avaliacao_mod.avaliar(reg, ref)]
+    _mostrar_avaliacao(cfg, f"regex-{referencia}", todas)
 
 
 @app.command()

@@ -13,8 +13,10 @@ CATEGORIAS: list[tuple[str, re.Pattern[str]]] = [
     (nome, re.compile(padrao))
     for nome, padrao in [
         ("minuta_ou_proposta", r"^(minuta|proposta)\b"),
-        ("julgamento_1a", r"^(termo de |decisao de )?julgamento\s*-?\s*(em\s*)?1\s*[ao°]?\s*inst"),
-        ("julgamento_2a", r"^(termo de |decisao de )?julgamento\s*-?\s*(em\s*)?2\s*[ao°]?\s*inst"),
+        ("julgamento_1a", r"^(termo de |decisao de )?julgamento\s*-?\s*(em\s*)?1\s*[ao°]?\s*inst"
+                          r"|^julgamento\s*-\s*instancia"),
+        ("julgamento_2a", r"^(termo de |decisao de )?julgamento\s*-?\s*(em\s*)?2\s*[ao°]?\s*inst"
+                          r"|^decisao da presidencia"),
         ("decisao_recurso", r"^decisao de recurso"),
         ("transito_em_julgado", r"transito em julgado"),
         ("sentenca_judicial", r"sentenca|decisao judicial|decisao liminar"),
