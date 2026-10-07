@@ -93,24 +93,44 @@ unidade abre fica com status `restrito`.
   a pasta é compartilhada.
 - **Validação:** `uv run omnius gabarito --pasta D:\ICMBio\omnius\dados\extracao\claude`.
 
-## Visualização
+## Painel
 
-`omnius visualizar` gera `dados/visualizacao/autos.html`, aberta pelo servidor
-`conferencia` do `.claude/launch.json` (http://localhost:8765/visualizacao/autos.html).
+`omnius visualizar` gera o painel `dados/visualizacao/autos.html`, aberto pelo
+servidor `conferencia` do `.claude/launch.json`
+(http://localhost:8765/visualizacao/autos.html). Leva ~1 min.
 
-- Uma linha por auto, as colunas do GAIJUL agrupadas em Auto, Termos e Julgamento
-  de 1ª e 2ª. O valor exibido vem do gabarito, da leitura pelo Claude Code ou da
-  regex, nessa ordem.
-- Cada célula leva um nível de confiança
-  ([`visualizar.py`](../src/omnius/visualizar.py)):
+- **Linhas e colunas:** uma linha por auto do GAIJUL (os autos ativos com
+  processo) e as colunas do GAIJUL, agrupadas em Auto, Termos e Julgamento de 1ª e
+  de 2ª. O valor exibido vem do gabarito, da leitura pelo Claude Code ou da regex,
+  nessa ordem, sempre literal.
+- **Andamento da coleta:**
+  - um trilho de 4 etapas na célula do auto: árvore, documentos, processado e
+    leitura;
+  - cores: verde feito, amarelo com ressalva, vermelho falhou, cinza pendente;
+  - um funil no topo com o total por etapa; clicar num segmento filtra.
+- **Confiança** (ícone na célula; [`visualizar.py`](../src/omnius/visualizar.py)):
   - ✔ alta: duas fontes concordam, ou a evidência é de confiança alta;
   - ● média: uma fonte só, achada por palavra-chave;
   - ▲ baixa: evidência fraca ou campo deduzido de outro;
   - ✖ conflito: as fontes discordam, ou o número do auto não é o da chave.
-- Ao passar o mouse aparecem o valor de cada fonte, o documento SEI, o trecho e
-  a nota; o clique fixa a janela.
-- A comparação entre fontes padroniza só para decidir se concordam (GR 4 = GR4,
-  EIJAI = EJUNI); o valor mostrado continua literal.
+- **Comparação com o GAIJUL** (botão liga/desliga): a cor da célula passa a ser o
+  tipo de encontro:
+  - igual, diverge, só coletado (completa o GAIJUL), só GAIJUL, texto diferente,
+    marcador do GAIJUL e não coletado ainda;
+  - em "diverge", o valor do GAIJUL aparece embaixo;
+  - o botão "Tipos de encontro" abre a tabela campo × encontro, e clicar num
+    número filtra os autos.
+- **Padronização só para comparar:** decide se dois valores concordam (GR 4 =
+  GR4, EIJAI = EJUNI, UC pelo CNUC). O `false` padrão dos booleanos do GAIJUL não
+  conta como encontro.
+- **GAIJUL só lido:**
+  - conexão com `default_transaction_read_only=on`, só SELECT;
+  - uma foto por dia em `dados/gaijul/autos-AAAAMMDD.json`
+    (`--atualizar-gaijul` tira outra);
+  - com o banco fora do ar, o painel usa a última foto.
+- **Carga:** `indice.js` (~7 MB) traz só os códigos de cada célula, para filtrar
+  e contar. Os valores e as evidências ficam em `partes/NNNN.js` (25 autos cada),
+  carregados só quando a página mostra aqueles autos.
 - Gere de novo depois de cada `processar`.
 
 ## Convenções já adotadas

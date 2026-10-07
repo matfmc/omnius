@@ -1,39 +1,56 @@
-"""Página HTML com o dataset coletado: uma linha por auto, as colunas do GAIJUL.
+"""Painel do dataset: uma linha por auto do GAIJUL, as colunas do GAIJUL.
 
-Junta, para cada auto, o que cada fonte achou (gabarito e leitura pelo Claude
-Code, que são leituras cuidadosas, e a regex) e dá a cada célula um nível de
-confiança, mostrado com cor e ícone. Ao passar o mouse, a célula mostra de onde
-veio o valor (documento SEI e trecho) e o que as outras fontes acharam.
+Para cada auto junta o que cada fonte achou (gabarito e leitura pelo Claude Code,
+que são leituras cuidadosas, e a regex), o andamento da coleta e, para comparar,
+o que o GAIJUL tem hoje. O GAIJUL só é lido (conexão só leitura, uma foto em
+dados/gaijul/); nada é gravado nele.
 
-Níveis:
+Confiança do valor coletado (ícone; cor quando a comparação está desligada):
     alta      duas fontes concordam, ou uma fonte com evidência de confiança alta
-              (leitura ou formulário lido pelo rótulo)
-    media     uma fonte só, com evidência de confiança média (palavra-chave,
-              cabeçalho, data por extenso)
-    baixa     evidência de confiança baixa, ou campo deduzido de outro (origem pelo
-              formato do número, sanção pelo termo, seção pelo artigo)
+    media     uma fonte só, com evidência de confiança média (palavra-chave)
+    baixa     evidência de confiança baixa, ou campo deduzido de outro
     conflito  as fontes discordam, ou o número do auto não é o da chave
 
-Os valores ficam como coletados (literais); a comparação entre fontes usa uma
-forma padronizada só para decidir se concordam.
+Encontro com o GAIJUL (cor quando a comparação está ligada):
+    igual         coletado e GAIJUL iguais (na forma padronizada)
+    diverge       os dois têm valor, diferentes
+    so_coletado   o GAIJUL está vazio e a coleta achou: é o que dá para completar
+    so_gaijul     o GAIJUL tem, e a coleta (já feita) não achou
+    texto         texto livre diferente: só para ler lado a lado
+    marcador      o GAIJUL tem só EM JULGAMENTO / DECISÃO RECORRIDA
+    nao_coletado  o GAIJUL tem, e o processo ainda não foi processado
+
+Os valores ficam como coletados (literais); a forma padronizada só decide se
+dois valores concordam.
+
+A página é estática: `autos.html` + `indice.js` (códigos de cada célula, para
+filtrar e contar) + `partes/NNNN.js` (valores, evidências e GAIJUL de 25 autos
+cada, carregados só quando aparecem na tela).
 """
 from __future__ import annotations
 
 import json
 import re
+import shutil
+import sqlite3
 import unicodedata
 from pathlib import Path
 
+from .classificar import SELECIONADAS
 from .comparar import TEXTO_LIVRE
 from .comparar import normalizar as normalizar_campo
 from .conferencia import ROTULOS
-from .esquema import COLUNAS_AUTO, COLUNAS_JULGAMENTO
+from .esquema import COLUNAS_AUTO, COLUNAS_JULGAMENTO, MARCADORES
 from .pistas import canonizar_uc
 
 FONTES = ("gabarito", "claude", "regex")  # ordem de preferência do valor exibido
 NOME_FONTE = {"gabarito": "gabarito", "claude": "leitura Claude", "regex": "regex"}
 CAMPOS_JULGAMENTO = [c for c in COLUNAS_JULGAMENTO if c != "processo_decisao"]
-TRECHO_MAX = 240
+TRECHO_MAX = 200
+POR_PARTE = 25
+NIVEL = {"alta": "a", "media": "m", "baixa": "b", "conflito": "c"}
+ENCONTRO = {"igual": "i", "diverge": "d", "so_coletado": "s", "so_gaijul": "g", "texto": "t",
+            "marcador": "k", "nao_coletado": "n"}
 
 
 def colunas() -> list[dict]:
@@ -71,9 +88,13 @@ def _unidade_padrao(v: str) -> str:
     return s
 
 
+def _vazio(v) -> bool:
+    return v is None or v == "" or v == []
+
+
 def comparavel(campo: str, valor):
-    """Forma padronizada só para comparar fontes (não é o valor gravado)."""
-    if valor is None or valor == "" or valor == []:
+    """Forma padronizada só para comparar (não é o valor gravado)."""
+    if _vazio(valor):
         return None
     if campo == "unidade_julgamento":
         return _unidade_padrao(str(valor))
@@ -82,6 +103,23 @@ def comparavel(campo: str, valor):
     if campo == "termos":
         return tuple(sorted(f"{t['tipo_termo']} {normalizar_campo('codigo', t['codigo'])}" for t in valor))
     return normalizar_campo(campo, valor)
+
+
+def encontro(campo: str, coletado, gaijul, processado: bool = True) -> str | None:
+    """Tipo de encontro entre o valor coletado e o do GAIJUL (None: nenhum dos dois)."""
+    if gaijul is False and coletado is None:
+        gaijul = None  # booleano do GAIJUL é NOT NULL com padrão false: não afirma nada
+    if campo == "resultado" and gaijul in MARCADORES:
+        return "marcador" if _vazio(coletado) else "so_coletado"
+    if _vazio(gaijul) and _vazio(coletado):
+        return None
+    if _vazio(gaijul):
+        return "so_coletado"
+    if _vazio(coletado):
+        return "so_gaijul" if processado else "nao_coletado"
+    if comparavel(campo, coletado) == comparavel(campo, gaijul):
+        return "igual"
+    return "texto" if campo in TEXTO_LIVRE else "diverge"
 
 
 # --- valores e evidências ------------------------------------------------------
@@ -104,7 +142,7 @@ def _exibir(campo: str, valor) -> str:
 
 
 def _valores(reg: dict) -> dict[str, tuple]:
-    """{coluna: (valor, [caminhos de evidência])} de um registro."""
+    """{coluna: (valor, [caminhos de evidência])} de um registro (ou do GAIJUL exportado)."""
     saida: dict[str, tuple] = {}
     for c, v in reg["auto"].items():
         saida[f"auto.{c}"] = (v, [f"auto.{c}"])
@@ -137,7 +175,7 @@ def celula(col: dict, achados: dict[str, tuple], chave_ai: str) -> list | None:
     """[texto exibido, nível, nota, detalhes por fonte] ou None se nenhuma fonte achou.
     achados: {fonte: (valor, evidência ou None)}."""
     campo = col["campo"]
-    presentes = {f: a for f, a in achados.items() if a[0] not in (None, "", [])}
+    presentes = {f: a for f, a in achados.items() if not _vazio(a[0])}
     if not presentes:
         return None
     exibida = next(f for f in FONTES if f in presentes)
@@ -158,8 +196,7 @@ def celula(col: dict, achados: dict[str, tuple], chave_ai: str) -> list | None:
         if len(presentes) > 1:
             nota = "Texto diferente entre as fontes; vale o da leitura."
     if col["id"] == "auto.numero_ai":
-        numero = _ident(str(valor))
-        if not _ident(re.sub(r"-X\d+$", "", chave_ai)).startswith(numero):
+        if not _ident(re.sub(r"-X\d+$", "", chave_ai)).startswith(_ident(str(valor))):
             nivel, nota = "conflito", f"O número {valor} não é o da chave {chave_ai}."
     detalhes = []
     for f in FONTES:
@@ -171,11 +208,71 @@ def celula(col: dict, achados: dict[str, tuple], chave_ai: str) -> list | None:
         detalhes.append([NOME_FONTE[f], _exibir(campo, v) or "—", e.get("sei") or "", e.get("titulo") or "",
                          trecho[:TRECHO_MAX] + ("…" if len(trecho) > TRECHO_MAX else ""),
                          e.get("confianca") or "", "deduzido" if _deduzido(e) else ""])
-    return [_exibir(campo, valor), nivel, nota, detalhes]
+    return [_exibir(campo, valor), nivel, nota, detalhes, valor]
 
 
-def montar(pastas: dict[str, Path], arquivo_registro) -> dict:
-    """pastas: {fonte: pasta com um JSON por auto}."""
+# --- andamento da coleta -------------------------------------------------------
+
+def andamento(banco: Path, dados: Path) -> dict[str, dict]:
+    """Por processo: árvore, documentos, processamento. Só lê o estado local."""
+    con = sqlite3.connect(f"file:{banco}?mode=ro", uri=True)
+    try:
+        proc = {n: {"arvore": s, "qtd": q or 0} for n, s, q in
+                con.execute("SELECT numero, status, qtd_docs FROM processo")}
+        lista = ",".join("?" * len(SELECIONADAS))
+        uteis = {n for (n,) in con.execute(
+            f"SELECT DISTINCT numero FROM documento WHERE categoria IN ({lista})", sorted(SELECIONADAS))}
+        docs: dict[str, dict] = {}
+        for n, s, q in con.execute("SELECT numero, status, count(*) FROM arquivo GROUP BY 1, 2"):
+            docs.setdefault(n, {})[s or "?"] = q
+    finally:
+        con.close()
+    pacotes = {p.stem: p.stat().st_mtime for p in (dados / "pacotes").glob("*.txt")}
+    saida = {}
+    for n, p in proc.items():
+        indice = dados / "documentos" / n / "indice.json"
+        baixado = n in docs or indice.exists()
+        p.update(util=n in uteis, baixado=baixado, docs=docs.get(n, {}))
+        if n in pacotes:
+            p["pacote"] = "ok" if not indice.exists() or pacotes[n] >= indice.stat().st_mtime else "velho"
+        saida[n] = p
+    return saida
+
+
+def etapas(a: dict | None, leitura: str | None) -> tuple[str, list[str]]:
+    """Códigos das 4 etapas (árvore, documentos, processado, leitura) e o texto da dica.
+    o = feito, w = feito com ressalva, x = falhou, p = pendente, v = não se aplica."""
+    if a is None:
+        return "pvvv" if not leitura else "pvvo", ["Árvore: ainda não coletada"]
+    linhas = []
+    arv = {"ok": "o", "nao_encontrado": "x", "erro": "x"}.get(a["arvore"], "p")
+    linhas.append({"o": f"Árvore: ok, {a['qtd']} documentos", "x": f"Árvore: {a['arvore'].replace('_', ' ')}",
+                   "p": "Árvore: pendente"}[arv])
+    if arv != "o":
+        doc = "v"
+    elif a["baixado"]:
+        problemas = sum(q for s, q in a["docs"].items() if s not in ("ok", "ok_ocr"))
+        doc = "w" if problemas else "o"
+        linhas.append("Documentos: " + (", ".join(f"{q} {s.replace('_', ' ')}" for s, q in
+                                                  sorted(a["docs"].items(), key=lambda x: -x[1])) or "baixados"))
+    elif a["util"]:
+        doc = "p"
+        linhas.append("Documentos: na fila")
+    else:
+        doc = "v"
+        linhas.append("Documentos: nenhuma peça útil na árvore")
+    pac = a.get("pacote")
+    proc = "o" if pac == "ok" else "w" if pac == "velho" else ("p" if doc in "ow" else "v")
+    linhas.append({"o": "Processado: sim", "w": "Processado: desatualizado (baixou depois)",
+                   "p": "Processado: ainda não", "v": "Processado: —"}[proc])
+    lei = "o" if leitura else ("p" if proc in "ow" else "v")
+    linhas.append(f"Leitura: {leitura}" if leitura else "Leitura: ainda não")
+    return arv + doc + proc + lei, linhas
+
+
+# --- montagem ------------------------------------------------------------------
+
+def _ler_registros(pastas: dict[str, Path]) -> dict[str, dict[str, dict]]:
     registros: dict[str, dict[str, dict]] = {}
     for fonte, pasta in pastas.items():
         for f in pasta.glob("*.json"):
@@ -185,32 +282,70 @@ def montar(pastas: dict[str, Path], arquivo_registro) -> dict:
                 continue
             if isinstance(reg, dict) and "chave_ai" in reg and "auto" in reg:
                 registros.setdefault(reg["chave_ai"], {})[fonte] = reg
+    return registros
+
+
+def montar(pastas: dict[str, Path], autos_gaijul: list[dict], gaijul: dict[str, dict],
+           anda: dict[str, dict]) -> tuple[dict, list[dict]]:
+    """Índice (códigos para filtrar e contar) e as linhas completas, na mesma ordem.
+    autos_gaijul: [{chave_ai, numero}]; gaijul: {chave_ai: auto exportado}."""
+    registros = _ler_registros(pastas)
+    processo_de = {a["chave_ai"]: a["numero"] for a in autos_gaijul}
+    for chave, regs in registros.items():
+        processo_de.setdefault(chave, next(iter(regs.values())).get("processo_pesquisado", ""))
     cols = colunas()
-    linhas = []
-    for chave in sorted(registros):
-        regs = registros[chave]
+    i_autuado = next(i for i, c in enumerate(cols) if c["id"] == "auto.autuado")
+    indice, linhas = [], []
+    for chave in sorted(processo_de):
+        numero = processo_de[chave]
+        regs = registros.get(chave, {})
+        leitura = next((NOME_FONTE[f] for f in ("gabarito", "claude") if f in regs), None)
+        a = anda.get(numero)
+        cod_etapas, dica_etapas = etapas(a, leitura)
+        processado = bool(regs)
         valores = {f: _valores(r) for f, r in regs.items()}
         evs = {f: _evidencias(r) for f, r in regs.items()}
-        celulas = {}
+        g = gaijul.get(chave)
+        gvals = _valores(g) if g else {}
+        codigos, celulas = [], {}
         for i, col in enumerate(cols):
             achados = {}
             for f in regs:
                 v, caminhos = valores[f].get(col["id"], (None, []))
                 ev = next((evs[f][c] for c in caminhos if c in evs[f]), None)
                 achados[f] = (v, ev)
-            c = celula(col, achados, chave)
-            if c:
-                celulas[i] = c
-        qualquer = next(iter(regs.values()))
+            c = celula(col, achados, chave) if regs else None
+            gv = gvals.get(col["id"], (None,))[0]
+            enc = encontro(col["campo"], c[4] if c else None, gv, processado)
+            codigos.append((NIVEL[c[1]] if c else "_") + (ENCONTRO[enc] if enc else "_"))
+            if c or enc:
+                gexib = _exibir(col["campo"], gv) if not (gv is False and not c) else ""
+                celulas[i] = [c[0] if c else "", c[2] if c else "", c[3] if c else [], gexib]
+        autuado = celulas.get(i_autuado) or ["", "", [], ""]
         obs = [f"{NOME_FONTE[f]}: {r['observacoes']}" for f, r in regs.items() if r.get("observacoes")]
-        linhas.append({"chave": chave, "processo": qualquer.get("processo_pesquisado", ""),
-                       "fontes": [f for f in FONTES if f in regs], "obs": obs, "c": celulas})
-    return {"colunas": cols, "linhas": linhas}
+        indice.append([chave, numero, autuado[0] or autuado[3], cod_etapas, "".join(codigos),
+                       "".join(sorted(f[0] for f in regs))])
+        linhas.append({"c": celulas, "obs": obs, "and": dica_etapas})
+    return {"colunas": cols, "linhas": indice}, linhas
 
 
-def gerar_html(dados: dict, gerado_em: str) -> str:
-    corpo = json.dumps(dados, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
-    return _HTML.replace("__GERADO__", gerado_em).replace("__DADOS__", corpo)
+def gravar(pasta: Path, indice: dict, linhas: list[dict], gerado_em: str, foto_gaijul: str) -> Path:
+    """Escreve autos.html, indice.js e partes/NNNN.js (refaz a pasta de partes)."""
+    pasta.mkdir(parents=True, exist_ok=True)
+    partes = pasta / "partes"
+    if partes.exists():
+        shutil.rmtree(partes)
+    partes.mkdir()
+    for k in range(0, len(linhas), POR_PARTE):
+        corpo = json.dumps(linhas[k:k + POR_PARTE], ensure_ascii=False, separators=(",", ":"))
+        (partes / f"{k // POR_PARTE:04d}.js").write_text(f"OMNIUS_PARTE({k // POR_PARTE},{corpo});",
+                                                         encoding="utf-8")
+    indice = {**indice, "gerado": gerado_em, "gaijul": foto_gaijul, "por_parte": POR_PARTE}
+    (pasta / "indice.js").write_text(
+        "window.OMNIUS=" + json.dumps(indice, ensure_ascii=False, separators=(",", ":")) + ";", encoding="utf-8")
+    arquivo = pasta / "autos.html"
+    arquivo.write_text(_HTML, encoding="utf-8")
+    return arquivo
 
 
 _HTML = r"""<!doctype html>
@@ -218,174 +353,347 @@ _HTML = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Omnius: autos coletados</title>
+<title>Omnius: painel dos autos</title>
 <style>
 :root{
-  --bg:#f7f7f5;--painel:#fff;--texto:#1d1d1b;--suave:#6b6b66;--borda:#e2e1dc;--cab:#efeee9;
+  --bg:#f6f6f3;--painel:#fff;--texto:#1d1d1b;--suave:#6b6b66;--borda:#e2e1dc;--cab:#efeee9;
   --alta:#e3f4e6;--alta-i:#1f8a3b;--media:#fdf5d8;--media-i:#a67c00;--baixa:#fde9d9;--baixa-i:#c25a0a;
-  --conflito:#fbe0e0;--conflito-i:#c62828;--dica:#232320;--dica-t:#f4f4f0;--realce:#2f6fd6;
+  --conflito:#fbe0e0;--conflito-i:#c62828;
+  --e-igual:#dff3e4;--e-diverge:#fadcdc;--e-so-coletado:#dbe9fc;--e-so-gaijul:#efefec;--e-texto:#ece4f8;--e-marcador:#f6efd9;--e-nao-coletado:transparent;
+  --e-igual-f:#2e8b4f;--e-diverge-f:#d23c3c;--e-so-coletado-f:#2f6fd6;--e-so-gaijul-f:#9a9a94;--e-texto-f:#7b5cc4;--e-marcador-f:#b08a1e;--e-nao-coletado-f:#c9c8c2;
+  --ok:#2e9d58;--ressalva:#e0a21b;--falha:#d64545;--pend:#cfcec8;--na:#ecebe6;
+  --dica:#232320;--dica-t:#f4f4f0;--realce:#2f6fd6;
 }
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
-  --bg:#161615;--painel:#1e1e1c;--texto:#e9e8e3;--suave:#9b9a93;--borda:#33322e;--cab:#262623;
+  --bg:#151514;--painel:#1d1d1b;--texto:#e9e8e3;--suave:#9b9a93;--borda:#33322e;--cab:#252522;
   --alta:#173322;--alta-i:#5fd17f;--media:#3a3216;--media-i:#e8c34a;--baixa:#3d2614;--baixa-i:#f29a52;
-  --conflito:#3f1b1b;--conflito-i:#ff7b7b;--dica:#f1f0ea;--dica-t:#1d1d1b;--realce:#7aa7ff;}}
+  --conflito:#3f1b1b;--conflito-i:#ff7b7b;
+  --e-igual:#163322;--e-diverge:#431c1c;--e-so-coletado:#16294a;--e-so-gaijul:#262624;--e-texto:#2c2340;--e-marcador:#3a321a;
+  --e-igual-f:#5fd17f;--e-diverge-f:#ff7b7b;--e-so-coletado-f:#7aa7ff;--e-so-gaijul-f:#77766f;--e-texto-f:#b59cf0;--e-marcador-f:#e8c34a;--e-nao-coletado-f:#4a4945;
+  --ok:#4cc27a;--ressalva:#f0b73a;--falha:#ff6b6b;--pend:#4a4945;--na:#2b2b28;
+  --dica:#f1f0ea;--dica-t:#1d1d1b;--realce:#7aa7ff;}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--texto);font:13px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
-header{padding:12px 16px;display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;border-bottom:1px solid var(--borda);background:var(--painel)}
+body{margin:0;background:var(--bg);color:var(--texto);font:13px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;height:100vh;display:flex;flex-direction:column}
+header{padding:12px 16px 10px;border-bottom:1px solid var(--borda);background:var(--painel);display:flex;flex-direction:column;gap:10px}
+.topo{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;justify-content:space-between}
 h1{font-size:16px;margin:0}
 .sub{color:var(--suave);font-size:12px}
 .ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 input[type=search],select{font:inherit;padding:5px 8px;border:1px solid var(--borda);border-radius:6px;background:var(--bg);color:var(--texto)}
-input[type=search]{width:240px}
+input[type=search]{width:230px}
 button{font:inherit;padding:5px 10px;border:1px solid var(--borda);border-radius:6px;background:var(--bg);color:var(--texto);cursor:pointer}
 button:disabled{opacity:.4;cursor:default}
-.legenda{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:12px}
+button.liga{border-color:var(--realce);color:var(--realce);font-weight:600}
+.chip{display:inline-flex;gap:6px;align-items:center;padding:3px 8px;border-radius:12px;background:var(--realce);color:#fff;font-size:12px}
+.chip b{cursor:pointer}
+/* funil */
+.funil{display:grid;grid-template-columns:repeat(4,minmax(150px,1fr));gap:10px}
+.etapa{background:var(--bg);border:1px solid var(--borda);border-radius:8px;padding:7px 9px}
+.etapa .t{display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px}
+.etapa .t b{font-size:13px}
+.barra{display:flex;height:10px;border-radius:5px;overflow:hidden;background:var(--na)}
+.barra i{display:block;height:100%;cursor:pointer;transition:filter .15s}
+.barra i:hover{filter:brightness(1.15)}
+.barra i.sel{outline:2px solid var(--texto);outline-offset:-2px}
+.leg{display:flex;flex-wrap:wrap;gap:2px 9px;margin-top:5px;font-size:11px;color:var(--suave)}
+.leg span{cursor:pointer;white-space:nowrap}
+.leg span::before{content:"";display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:4px;background:var(--c)}
+.leg span.sel{color:var(--texto);font-weight:600}
+.s-o{--c:var(--ok);background:var(--ok)} .s-w{--c:var(--ressalva);background:var(--ressalva)}
+.s-x{--c:var(--falha);background:var(--falha)} .s-p{--c:var(--pend);background:var(--pend)} .s-v{--c:var(--na);background:var(--na)}
+.leg span{background:none}
+.linha2{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
+.legenda{display:flex;flex-wrap:wrap;gap:5px 8px;font-size:12px}
 .legenda span{display:inline-flex;gap:4px;align-items:center;padding:2px 8px;border-radius:10px}
 .grupos label{font-size:12px;margin-right:8px;white-space:nowrap}
-#caixa{overflow:auto;height:calc(100vh - 118px)}
-table{border-collapse:separate;border-spacing:0;font-size:12px}
-th,td{border-right:1px solid var(--borda);border-bottom:1px solid var(--borda);padding:4px 7px;text-align:left;vertical-align:top}
-thead th{position:sticky;background:var(--cab);z-index:2;white-space:nowrap}
-thead tr:first-child th{top:0;font-size:11px;color:var(--suave);text-transform:uppercase;letter-spacing:.03em}
-thead tr:nth-child(2) th{top:24px}
-th.fixa,td.fixa{position:sticky;left:0;z-index:3;background:var(--painel);min-width:120px}
-thead th.fixa{z-index:4;background:var(--cab)}
-td{background:var(--painel);max-width:260px;min-width:98px}
+/* encontros */
+#encontros{display:none;max-height:42vh;overflow:auto;border:1px solid var(--borda);border-radius:8px;background:var(--painel)}
+#encontros.aberto{display:block}
+#encontros table{width:100%}
+#encontros td,#encontros th{padding:3px 8px;border-bottom:1px solid var(--borda);font-size:12px;text-align:right;white-space:nowrap}
+#encontros td:first-child,#encontros th:first-child{text-align:left}
+#encontros td.n{cursor:pointer}
+#encontros td.n:hover{outline:1px solid var(--realce)}
+#encontros tr.g th{background:var(--cab);text-align:left;font-size:11px;text-transform:uppercase;color:var(--suave)}
+#encontros tr.total td{font-weight:700}
+/* tabela */
+#caixa{overflow:auto;flex:1}
+#tabela{border-collapse:separate;border-spacing:0;font-size:12px}
+#tabela th,#tabela td{border-right:1px solid var(--borda);border-bottom:1px solid var(--borda);padding:4px 7px;text-align:left;vertical-align:top}
+#tabela thead th{position:sticky;background:var(--cab);z-index:2;white-space:nowrap}
+#tabela thead tr:first-child th{top:0;font-size:11px;color:var(--suave);text-transform:uppercase;letter-spacing:.03em;height:24px}
+#tabela thead tr:nth-child(2) th{top:24px}
+#tabela .fixa{position:sticky;left:0;z-index:3;background:var(--painel);min-width:132px}
+#tabela thead th.fixa{z-index:4;background:var(--cab)}
+#tabela td{background:var(--painel);max-width:260px;min-width:98px}
 td .v{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:240px}
-td.n-alta{background:var(--alta)} td.n-media{background:var(--media)}
-td.n-baixa{background:var(--baixa)} td.n-conflito{background:var(--conflito)}
+td .gj{display:block;font-size:11px;color:var(--e-diverge-f);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:240px}
+td .gj::before{content:"GAIJUL: ";opacity:.7}
+td .so{font-style:italic;color:var(--suave)}
+td.n-a{background:var(--alta)} td.n-m{background:var(--media)} td.n-b{background:var(--baixa)} td.n-c{background:var(--conflito)}
+td.e-i{background:var(--e-igual);box-shadow:inset 3px 0 var(--e-igual-f)}
+td.e-d{background:var(--e-diverge);box-shadow:inset 3px 0 var(--e-diverge-f)}
+td.e-s{background:var(--e-so-coletado);box-shadow:inset 3px 0 var(--e-so-coletado-f)}
+td.e-g{background:var(--e-so-gaijul);box-shadow:inset 3px 0 var(--e-so-gaijul-f)}
+td.e-t{background:var(--e-texto);box-shadow:inset 3px 0 var(--e-texto-f)}
+td.e-k{background:var(--e-marcador);box-shadow:inset 3px 0 var(--e-marcador-f)}
+td.e-n{box-shadow:inset 3px 0 var(--e-nao-coletado-f)}
 td .i{float:right;margin-left:6px;font-size:11px;font-weight:700}
-.n-alta .i,.i-alta{color:var(--alta-i)} .n-media .i,.i-media{color:var(--media-i)}
-.n-baixa .i,.i-baixa{color:var(--baixa-i)} .n-conflito .i,.i-conflito{color:var(--conflito-i)}
+.i-a{color:var(--alta-i)} .i-m{color:var(--media-i)} .i-b{color:var(--baixa-i)} .i-c{color:var(--conflito-i)}
 td.cel{cursor:help}
 .chave{font-weight:600}
-.fontes{display:block;font-size:10px;color:var(--suave)}
-#dica{position:fixed;z-index:10;max-width:460px;background:var(--dica);color:var(--dica-t);border-radius:8px;padding:10px 12px;font-size:12px;box-shadow:0 6px 24px rgba(0,0,0,.25);display:none;pointer-events:none}
-#dica.fixa{pointer-events:auto}
+/* trilho de etapas na célula do auto */
+.trilho{display:flex;gap:3px;margin-top:4px}
+.trilho i{display:block;width:22px;height:5px;border-radius:3px}
+.carregando td{opacity:.5}
+#dica{position:fixed;z-index:10;max-width:470px;background:var(--dica);color:var(--dica-t);border-radius:8px;padding:10px 12px;font-size:12px;box-shadow:0 6px 24px rgba(0,0,0,.25);display:none;pointer-events:none}
+#dica.fixa{pointer-events:auto;user-select:text}
 #dica h4{margin:0 0 6px;font-size:12px}
 #dica .f{margin-top:7px;padding-top:7px;border-top:1px solid rgba(127,127,127,.35)}
 #dica .t{opacity:.85;font-style:italic;margin-top:3px;word-break:break-word}
 #dica .meta{opacity:.75;font-size:11px}
 #dica .nota{margin-top:4px;font-weight:600}
-footer{padding:6px 16px;font-size:12px;color:var(--suave);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+#dica .et{display:flex;gap:6px;align-items:center;margin:2px 0}
+#dica .et i{width:18px;height:6px;border-radius:3px;display:inline-block}
+footer{padding:6px 16px;font-size:12px;color:var(--suave);display:flex;gap:10px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--borda);background:var(--painel)}
+@media (max-width:760px){.funil{grid-template-columns:repeat(2,1fr)} input[type=search]{width:100%}}
 </style>
 </head>
 <body>
 <header>
-  <div><h1>Omnius: autos coletados</h1><div class="sub">Gerado em __GERADO__ · uma linha por auto, colunas do GAIJUL · valores como estão no SEI</div></div>
-  <div class="ctl">
-    <input type="search" id="busca" placeholder="Buscar chave, processo, autuado…">
-    <select id="fonte">
-      <option value="">Todas as fontes</option>
-      <option value="leitura">Com leitura (Claude ou gabarito)</option>
-      <option value="regex">Só regex</option>
-    </select>
-    <select id="filtro">
-      <option value="">Todos os autos</option>
-      <option value="conflito">Com conflito</option>
-      <option value="j1">Com julgamento de 1ª</option>
-      <option value="j2">Com julgamento de 2ª</option>
-      <option value="semj">Sem julgamento achado</option>
-    </select>
+  <div class="topo">
+    <div><h1>Omnius: painel dos autos</h1><div class="sub" id="sub"></div></div>
+    <div class="ctl">
+      <input type="search" id="busca" placeholder="Buscar chave, processo, autuado…">
+      <select id="fonte">
+        <option value="">Todas as fontes</option>
+        <option value="coletado">Com algo coletado</option>
+        <option value="leitura">Com leitura (Claude ou gabarito)</option>
+        <option value="regex">Só regex</option>
+        <option value="nada">Nada coletado ainda</option>
+      </select>
+      <select id="filtro">
+        <option value="">Todos os autos</option>
+        <option value="conflito">Fontes em conflito</option>
+        <option value="diverge">Diverge do GAIJUL em algum campo</option>
+        <option value="completa">Completa o GAIJUL em algum campo</option>
+        <option value="j1">Com julgamento de 1ª coletado</option>
+        <option value="j2">Com julgamento de 2ª coletado</option>
+      </select>
+      <button id="comparar">Comparar com GAIJUL</button>
+      <button id="verEncontros">Tipos de encontro</button>
+    </div>
   </div>
-  <div class="legenda">
-    <span style="background:var(--alta)"><b class="i-alta">✔</b> alta</span>
-    <span style="background:var(--media)"><b class="i-media">●</b> média</span>
-    <span style="background:var(--baixa)"><b class="i-baixa">▲</b> baixa / deduzido</span>
-    <span style="background:var(--conflito)"><b class="i-conflito">✖</b> conflito</span>
-    <span>vazio: não achado</span>
+  <div class="funil" id="funil"></div>
+  <div id="encontros"></div>
+  <div class="linha2">
+    <div class="legenda" id="legenda"></div>
+    <div class="grupos" id="grupos"></div>
+    <div id="chips"></div>
   </div>
-  <div class="grupos" id="grupos"></div>
 </header>
 <div id="caixa"><table id="tabela"><thead></thead><tbody></tbody></table></div>
 <footer>
   <button id="ant">◀</button><span id="pag"></span><button id="prox">▶</button>
   <span id="resumo"></span>
-  <span>· passe o mouse numa célula para ver a origem; clique para fixar a janela (Esc fecha)</span>
+  <span>· passe o mouse para ver a origem; clique para fixar a janela (Esc fecha)</span>
 </footer>
 <div id="dica"></div>
-<script id="dados" type="application/json">__DADOS__</script>
+<script src="indice.js"></script>
 <script>
-const D = JSON.parse(document.getElementById('dados').textContent);
-const ICONE = {alta:'✔', media:'●', baixa:'▲', conflito:'✖'};
-const NOME_NIVEL = {alta:'confiança alta', media:'confiança média', baixa:'confiança baixa', conflito:'conflito'};
+const D = window.OMNIUS, C = D.colunas, L = D.linhas, NC = C.length;
 const POR_PAGINA = 100;
-const grupos = [...new Set(D.colunas.map(c => c.grupo))];
-let visiveis = new Set(grupos);
-try { const g = JSON.parse(localStorage.getItem('omnius-vis-grupos')); if (g) visiveis = new Set(g.filter(x => grupos.includes(x))); } catch (e) {}
-let pagina = 0, filtradas = D.linhas, fixada = false;
+const ICONE = {a:'✔', m:'●', b:'▲', c:'✖'};
+const NIVEL = {a:'confiança alta', m:'confiança média', b:'confiança baixa / deduzido', c:'conflito entre fontes'};
+const ENC = {i:'igual', d:'diverge', s:'só coletado', g:'só GAIJUL', t:'texto diferente', k:'marcador do GAIJUL', n:'não coletado ainda'};
+const ENC_ORDEM = ['i','d','s','g','t','k'];
+const ENC_COR = {i:'igual', d:'diverge', s:'so-coletado', g:'so-gaijul', t:'texto', k:'marcador', n:'nao-coletado'};
+const ETAPAS = [
+  {nome:'Árvore', cod:{o:'ok', x:'não encontrado / erro', p:'pendente'}},
+  {nome:'Documentos', cod:{o:'baixados', w:'baixados com ressalva', p:'na fila', v:'sem peça útil / —'}},
+  {nome:'Processado', cod:{o:'processado', w:'desatualizado', p:'falta processar', v:'—'}},
+  {nome:'Leitura', cod:{o:'lida (Claude/gabarito)', p:'só regex', v:'—'}},
+];
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const idx = id => D.colunas.findIndex(c => c.id === id);
-const iAutuado = idx('auto.autuado'), iJ1 = idx('j1.resultado'), iJ2 = idx('j2.resultado');
-D.linhas.forEach(l => {
-  l.busca = (l.chave + ' ' + l.processo + ' ' + ((l.c[iAutuado] || [''])[0])).toLowerCase();
-  l.conflito = Object.values(l.c).some(c => c[1] === 'conflito');
-});
+const fmt = n => n.toLocaleString('pt-BR');
+const ler = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } };
+const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
 
-function montarGrupos() {
+const grupos = [...new Set(C.map(c => c.grupo))];
+let visiveis = new Set(ler('omnius-painel-grupos', grupos).filter(g => grupos.includes(g)));
+let comparar = ler('omnius-painel-comparar', true);
+let pagina = 0, filtradas = L, fixada = false, filtroEtapa = null, filtroEnc = null;
+const iCol = id => C.findIndex(c => c.id === id);
+const iJ1 = iCol('j1.resultado'), iJ2 = iCol('j2.resultado');
+const nivel = (l, i) => l[4][2 * i], enc = (l, i) => l[4][2 * i + 1];
+L.forEach(l => { l.busca = (l[0] + ' ' + l[1] + ' ' + l[2]).toLowerCase(); });
+
+// --- partes carregadas sob demanda ---
+const partes = {}, pedidas = {};
+window.OMNIUS_PARTE = (k, linhas) => { partes[k] = linhas; };
+function parte(k) {
+  if (partes[k]) return Promise.resolve();
+  if (!pedidas[k]) pedidas[k] = new Promise((ok, falha) => {
+    const s = document.createElement('script');
+    s.src = 'partes/' + String(k).padStart(4, '0') + '.js';
+    s.onload = ok; s.onerror = falha; document.head.appendChild(s);
+  });
+  return pedidas[k];
+}
+const posicao = new Map(L.map((l, n) => [l, n]));
+const detalhe = l => { const n = posicao.get(l); return (partes[Math.floor(n / D.por_parte)] || [])[n % D.por_parte]; };
+
+// --- cabeçalho: funil, legenda, grupos ---
+document.getElementById('sub').textContent =
+  `Gerado em ${D.gerado} · ${fmt(L.length)} autos · GAIJUL: foto de ${D.gaijul} (só leitura) · valores como estão no SEI`;
+
+function desenharFunil() {
+  document.getElementById('funil').innerHTML = ETAPAS.map((e, k) => {
+    const n = {}; L.forEach(l => { const c = l[3][k]; n[c] = (n[c] || 0) + 1; });
+    const feito = (n.o || 0) + (n.w || 0);
+    const segs = Object.keys(e.cod).filter(c => n[c]);
+    return `<div class="etapa"><div class="t"><span>${k + 1}. ${e.nome}</span><b>${fmt(feito)}</b></div>` +
+      `<div class="barra">${segs.map(c => `<i class="s-${c} ${filtroEtapa && filtroEtapa[0] === k && filtroEtapa[1] === c ? 'sel' : ''}" style="width:${100 * n[c] / L.length}%" data-k="${k}" data-c="${c}" title="${esc(e.cod[c])}: ${fmt(n[c])}"></i>`).join('')}</div>` +
+      `<div class="leg">${segs.map(c => `<span class="s-${c} ${filtroEtapa && filtroEtapa[0] === k && filtroEtapa[1] === c ? 'sel' : ''}" data-k="${k}" data-c="${c}">${esc(e.cod[c])} ${fmt(n[c])}</span>`).join('')}</div></div>`;
+  }).join('');
+  document.querySelectorAll('#funil [data-k]').forEach(el => el.onclick = () => {
+    const alvo = [+el.dataset.k, el.dataset.c];
+    filtroEtapa = filtroEtapa && filtroEtapa[0] === alvo[0] && filtroEtapa[1] === alvo[1] ? null : alvo;
+    desenharFunil(); filtrar();
+  });
+}
+
+function desenharLegenda() {
+  const btn = document.getElementById('comparar');
+  btn.textContent = comparar ? 'Comparação com GAIJUL: ligada' : 'Comparação com GAIJUL: desligada';
+  btn.classList.toggle('liga', comparar);
+  document.getElementById('verEncontros').style.display = comparar ? '' : 'none';
+  if (!comparar) document.getElementById('encontros').classList.remove('aberto');
+  const conf = `<span><b class="i-a">✔</b> alta</span><span><b class="i-m">●</b> média</span><span><b class="i-b">▲</b> baixa/deduzido</span><span><b class="i-c">✖</b> conflito</span>`;
+  document.getElementById('legenda').innerHTML = comparar
+    ? ENC_ORDEM.concat('n').map(e => `<span style="background:var(--e-${ENC_COR[e]});box-shadow:inset 3px 0 var(--e-${ENC_COR[e]}-f)">${ENC[e]}</span>`).join('') + '<span>· ícone = confiança:</span>' + conf
+    : `<span style="background:var(--alta)"><b class="i-a">✔</b> alta</span><span style="background:var(--media)"><b class="i-m">●</b> média</span><span style="background:var(--baixa)"><b class="i-b">▲</b> baixa / deduzido</span><span style="background:var(--conflito)"><b class="i-c">✖</b> conflito</span><span>vazio: não achado</span>`;
+}
+
+function desenharGrupos() {
   document.getElementById('grupos').innerHTML = grupos.map(g =>
     `<label><input type="checkbox" data-g="${esc(g)}" ${visiveis.has(g) ? 'checked' : ''}> ${esc(g)}</label>`).join('');
   document.querySelectorAll('#grupos input').forEach(ch => ch.onchange = () => {
     ch.checked ? visiveis.add(ch.dataset.g) : visiveis.delete(ch.dataset.g);
-    try { localStorage.setItem('omnius-vis-grupos', JSON.stringify([...visiveis])); } catch (e) {}
-    desenhar();
+    guardar('omnius-painel-grupos', [...visiveis]); desenhar();
   });
 }
 
+// --- tipos de encontro ---
+function desenharEncontros() {
+  const base = L.filter(l => l[5]);
+  const cont = C.map(() => ({})), total = {};
+  base.forEach(l => { for (let i = 0; i < NC; i++) { const e = enc(l, i); if (e !== '_' && e !== 'n') { cont[i][e] = (cont[i][e] || 0) + 1; total[e] = (total[e] || 0) + 1; } } });
+  const max = Math.max(1, ...cont.flatMap(c => Object.values(c)));
+  const tom = (e, v) => `background:color-mix(in srgb, var(--e-${ENC_COR[e]}-f) ${Math.round(8 + 40 * v / max)}%, transparent)`;
+  let h = `<table><thead><tr><th>Campo (${fmt(base.length)} autos com coleta)</th>${ENC_ORDEM.map(e => `<th>${ENC[e]}</th>`).join('')}</tr></thead><tbody>`;
+  h += `<tr class="total"><td>Todos os campos</td>${ENC_ORDEM.map(e => `<td>${fmt(total[e] || 0)}</td>`).join('')}</tr>`;
+  let grupo = '';
+  C.forEach((c, i) => {
+    if (!Object.keys(cont[i]).length) return;
+    if (c.grupo !== grupo) { grupo = c.grupo; h += `<tr class="g"><th colspan="${ENC_ORDEM.length + 1}">${esc(grupo)}</th></tr>`; }
+    const soma = Object.values(cont[i]).reduce((a, b) => a + b, 0);
+    h += `<tr><td>${esc(c.rotulo)}</td>${ENC_ORDEM.map(e => { const v = cont[i][e] || 0;
+      return v ? `<td class="n" data-i="${i}" data-e="${e}" style="${tom(e, v)}" title="${Math.round(100 * v / soma)}% do campo">${fmt(v)}</td>` : '<td></td>'; }).join('')}</tr>`;
+  });
+  const caixa = document.getElementById('encontros');
+  caixa.innerHTML = h + '</tbody></table>';
+  caixa.querySelectorAll('td.n').forEach(td => td.onclick = () => {
+    filtroEnc = [+td.dataset.i, td.dataset.e]; filtrar();
+  });
+}
+
+function desenharChips() {
+  const chips = [];
+  if (filtroEnc) chips.push(`<span class="chip">${esc(C[filtroEnc[0]].grupo)} · ${esc(C[filtroEnc[0]].rotulo)}: ${ENC[filtroEnc[1]]} <b data-x="enc">✕</b></span>`);
+  if (filtroEtapa) chips.push(`<span class="chip">${ETAPAS[filtroEtapa[0]].nome}: ${esc(ETAPAS[filtroEtapa[0]].cod[filtroEtapa[1]])} <b data-x="etapa">✕</b></span>`);
+  document.getElementById('chips').innerHTML = chips.join(' ');
+  document.querySelectorAll('#chips b').forEach(b => b.onclick = () => {
+    if (b.dataset.x === 'enc') filtroEnc = null; else { filtroEtapa = null; desenharFunil(); }
+    filtrar();
+  });
+}
+
+// --- filtro e tabela ---
 function filtrar() {
   const q = document.getElementById('busca').value.trim().toLowerCase();
   const fonte = document.getElementById('fonte').value, f = document.getElementById('filtro').value;
-  filtradas = D.linhas.filter(l => {
+  filtradas = L.filter(l => {
     if (q && !l.busca.includes(q)) return false;
-    const leitura = l.fontes.includes('claude') || l.fontes.includes('gabarito');
+    const leitura = /[cg]/.test(l[5]);
+    if (fonte === 'coletado' && !l[5]) return false;
     if (fonte === 'leitura' && !leitura) return false;
-    if (fonte === 'regex' && leitura) return false;
-    if (f === 'conflito' && !l.conflito) return false;
-    if (f === 'j1' && !l.c[iJ1]) return false;
-    if (f === 'j2' && !l.c[iJ2]) return false;
-    if (f === 'semj' && (l.c[iJ1] || l.c[iJ2])) return false;
+    if (fonte === 'regex' && (leitura || !l[5])) return false;
+    if (fonte === 'nada' && l[5]) return false;
+    if (f === 'conflito' && !/c/.test(l[4].replace(/(.)./g, '$1'))) return false;
+    if (f === 'diverge' && !/d/.test(l[4].replace(/.(.)/g, '$1'))) return false;
+    if (f === 'completa' && !/s/.test(l[4].replace(/.(.)/g, '$1'))) return false;
+    if (f === 'j1' && nivel(l, iJ1) === '_') return false;
+    if (f === 'j2' && nivel(l, iJ2) === '_') return false;
+    if (filtroEtapa && l[3][filtroEtapa[0]] !== filtroEtapa[1]) return false;
+    if (filtroEnc && enc(l, filtroEnc[0]) !== filtroEnc[1]) return false;
     return true;
   });
-  pagina = 0;
-  desenhar();
+  pagina = 0; desenharChips(); desenhar();
 }
 
-function desenhar() {
-  const cols = D.colunas.map((c, i) => [c, i]).filter(([c]) => visiveis.has(c.grupo));
+let geracao = 0;
+async function desenhar() {
+  const minha = ++geracao;
+  const cols = C.map((c, i) => [c, i]).filter(([c]) => visiveis.has(c.grupo));
   const porGrupo = [];
   cols.forEach(([c]) => { const u = porGrupo[porGrupo.length - 1]; u && u[0] === c.grupo ? u[1]++ : porGrupo.push([c.grupo, 1]); });
   document.querySelector('#tabela thead').innerHTML =
     `<tr><th class="fixa"></th>${porGrupo.map(([g, n]) => `<th colspan="${n}">${esc(g)}</th>`).join('')}</tr>` +
     `<tr><th class="fixa">Auto</th>${cols.map(([c]) => `<th title="${esc(c.campo)}">${esc(c.rotulo)}</th>`).join('')}</tr>`;
   const ini = pagina * POR_PAGINA, linhas = filtradas.slice(ini, ini + POR_PAGINA);
-  document.querySelector('#tabela tbody').innerHTML = linhas.map((l, k) => {
-    const tds = cols.map(([c, i]) => {
-      const v = l.c[i];
-      if (!v) return '<td></td>';
-      return `<td class="cel n-${v[1]}" data-l="${ini + k}" data-i="${i}"><span class="i">${ICONE[v[1]]}</span><span class="v">${esc(v[0])}</span></td>`;
-    }).join('');
-    return `<tr><td class="fixa cel" data-l="${ini + k}" data-i="-1"><span class="chave">${esc(l.chave)}</span><span class="fontes">${esc(l.fontes.join(' · '))}</span></td>${tds}</tr>`;
-  }).join('');
   const total = Math.max(1, Math.ceil(filtradas.length / POR_PAGINA));
   document.getElementById('pag').textContent = `página ${pagina + 1} de ${total}`;
   document.getElementById('ant').disabled = pagina === 0;
   document.getElementById('prox').disabled = pagina >= total - 1;
-  document.getElementById('resumo').textContent =
-    `${filtradas.length.toLocaleString('pt-BR')} de ${D.linhas.length.toLocaleString('pt-BR')} autos`;
+  document.getElementById('resumo').textContent = `${fmt(filtradas.length)} de ${fmt(L.length)} autos`;
+  document.querySelector('#tabela tbody').classList.add('carregando');
+  await Promise.all([...new Set(linhas.map(l => Math.floor(posicao.get(l) / D.por_parte)))].map(k => parte(k).catch(() => {})));
+  if (minha !== geracao) return;
+  document.querySelector('#tabela tbody').classList.remove('carregando');
+  document.querySelector('#tabela tbody').innerHTML = linhas.map((l, k) => {
+    const det = detalhe(l) || {c: {}};
+    const tds = cols.map(([c, i]) => {
+      const n = nivel(l, i), e = enc(l, i), v = det.c[i];
+      const icone = n !== '_' ? `<span class="i i-${n}">${ICONE[n]}</span>` : '';
+      if (!comparar) {
+        if (n === '_') return '<td></td>';
+        return `<td class="cel n-${n}" data-l="${ini + k}" data-i="${i}">${icone}<span class="v">${esc(v ? v[0] : '')}</span></td>`;
+      }
+      if (n === '_' && e === '_') return '<td></td>';
+      let corpo;
+      if (e === 'g' || e === 'n' || e === 'k') corpo = `<span class="v so">${esc(v ? v[3] : '')}</span>`;
+      else corpo = `<span class="v">${esc(v ? v[0] : '')}</span>` + (e === 'd' ? `<span class="gj">${esc(v ? v[3] : '')}</span>` : '');
+      return `<td class="cel e-${e}" data-l="${ini + k}" data-i="${i}">${icone}${corpo}</td>`;
+    }).join('');
+    const trilho = l[3].split('').map(s => `<i class="s-${s}"></i>`).join('');
+    return `<tr><td class="fixa cel" data-l="${ini + k}" data-i="-1"><span class="chave">${esc(l[0])}</span><span class="trilho">${trilho}</span></td>${tds}</tr>`;
+  }).join('');
 }
 
 function conteudoDica(td) {
-  const linha = filtradas[+td.dataset.l];
-  const i = +td.dataset.i;
+  const l = filtradas[+td.dataset.l], det = detalhe(l) || {c: {}, obs: [], and: []}, i = +td.dataset.i;
   if (i < 0) {
-    return `<h4>${esc(linha.chave)}</h4><div class="meta">Processo ${esc(linha.processo)} · fontes: ${esc(linha.fontes.join(', '))}</div>` +
-      (linha.obs.length ? linha.obs.map(o => `<div class="f">${esc(o)}</div>`).join('') : '<div class="f">Sem observações da leitura.</div>');
+    const et = ETAPAS.map((e, k) => `<div class="et"><i class="s-${l[3][k]}"></i>${esc(det.and[k] || e.nome)}</div>`).join('');
+    return `<h4>${esc(l[0])}</h4><div class="meta">Processo ${esc(l[1])}</div><div class="f">${et}</div>` +
+      (det.obs.length ? det.obs.map(o => `<div class="f">${esc(o)}</div>`).join('') : '');
   }
-  const c = D.colunas[i], v = linha.c[i];
-  let h = `<h4>${esc(c.grupo)} · ${esc(c.rotulo)} <span class="meta">(${esc(c.campo)})</span></h4>` +
-    `<div><b class="i-${v[1]}">${ICONE[v[1]]}</b> ${NOME_NIVEL[v[1]]}</div>`;
-  if (v[2]) h += `<div class="nota">${esc(v[2])}</div>`;
-  for (const [fonte, valor, sei, titulo, trecho, conf, ded] of v[3]) {
+  const c = C[i], v = det.c[i] || ['', '', [], ''], n = nivel(l, i), e = enc(l, i);
+  let h = `<h4>${esc(c.grupo)} · ${esc(c.rotulo)} <span class="meta">(${esc(c.campo)})</span></h4>`;
+  if (n !== '_') h += `<div><b class="i-${n}">${ICONE[n]}</b> ${NIVEL[n]}</div>`;
+  if (comparar && e !== '_') h += `<div class="nota">GAIJUL: ${esc(v[3] || '—')} · ${ENC[e]}</div>`;
+  if (v[1]) h += `<div class="nota">${esc(v[1])}</div>`;
+  for (const [fonte, valor, sei, titulo, trecho, conf, ded] of v[2]) {
     h += `<div class="f"><b>${esc(fonte)}</b>: ${esc(valor)}` +
       `<div class="meta">${sei ? 'SEI ' + esc(sei) + ' · ' : ''}${esc(titulo)}${conf ? ' · evidência ' + esc(conf) : ''}${ded ? ' · deduzido de outro campo' : ''}</div>` +
       (trecho ? `<div class="t">“${esc(trecho)}”</div>` : '') + `</div>`;
@@ -422,10 +730,19 @@ let espera;
 document.getElementById('busca').oninput = () => { clearTimeout(espera); espera = setTimeout(filtrar, 200); };
 document.getElementById('fonte').onchange = filtrar;
 document.getElementById('filtro').onchange = filtrar;
+document.getElementById('comparar').onclick = () => {
+  comparar = !comparar; guardar('omnius-painel-comparar', comparar);
+  if (!comparar) filtroEnc = null;
+  desenharLegenda(); filtrar();
+};
+document.getElementById('verEncontros').onclick = () => {
+  const caixa = document.getElementById('encontros');
+  if (!caixa.classList.contains('aberto') && !caixa.innerHTML) desenharEncontros();
+  caixa.classList.toggle('aberto');
+};
 document.getElementById('ant').onclick = () => { pagina--; desenhar(); document.getElementById('caixa').scrollTop = 0; };
 document.getElementById('prox').onclick = () => { pagina++; desenhar(); document.getElementById('caixa').scrollTop = 0; };
-montarGrupos();
-filtrar();
+desenharFunil(); desenharLegenda(); desenharGrupos(); filtrar();
 </script>
 </body>
 </html>

@@ -598,23 +598,47 @@ def _processar_um(numero: str, chaves: list[str], dados: str) -> tuple[str, int,
 
 
 @app.command()
-def visualizar() -> None:
-    """Gera dados/visualizacao/autos.html: uma linha por auto, as colunas do GAIJUL,
-    com a confiança de cada valor e a origem ao passar o mouse."""
+def visualizar(
+    atualizar_gaijul: Annotated[bool, typer.Option(help="Tira uma foto nova do GAIJUL mesmo se já houver uma de hoje.")] = False,
+) -> None:
+    """Gera o painel dados/visualizacao/autos.html: uma linha por auto do GAIJUL, as colunas
+    do GAIJUL, a confiança de cada valor, o andamento da coleta e a comparação com o GAIJUL.
+    O GAIJUL só é lido (conexão só leitura), e a foto fica em dados/gaijul/."""
     cfg = carregar()
+    fotos = cfg.dados / "gaijul"
+    fotos.mkdir(parents=True, exist_ok=True)
+    hoje = fotos / f"autos-{datetime.now():%Y%m%d}.json"
+    if atualizar_gaijul or not hoje.exists():
+        try:
+            autos = [{"chave_ai": a["chave_ai"], "numero": a["numero"]} for a in gaijul.autos(cfg.gaijul_dsn)]
+            typer.echo(f"lendo do GAIJUL (só leitura) {len(autos):,} autos…".replace(",", "."))
+            exportados = gaijul.exportar(cfg.gaijul_dsn, [a["chave_ai"] for a in autos])
+            hoje.write_text(json.dumps({"autos": autos, "exportados": exportados}, ensure_ascii=False),
+                            encoding="utf-8")
+        except Exception as e:
+            typer.echo(f"GAIJUL indisponível ({type(e).__name__}: {e}); uso a última foto")
+    foto = max(fotos.glob("autos-*.json"), default=None)
+    if foto is None:
+        raise typer.Exit("sem foto do GAIJUL: suba o gaijul-db e rode de novo")
+    conteudo = json.loads(foto.read_text(encoding="utf-8"))
+    g = {a["chave_ai"]: a for a in conteudo["exportados"]}
+    data_foto = re.search(r"(\d{4})(\d{2})(\d{2})", foto.stem)
     pastas = {"gabarito": cfg.dados / "gabarito", "claude": cfg.dados / "extracao" / "claude",
               "regex": cfg.dados / "extracao" / "regex"}
-    dados = visualizar_mod.montar({f: p for f, p in pastas.items() if p.exists()}, arquivo_registro)
-    pasta = cfg.dados / "visualizacao"
-    pasta.mkdir(parents=True, exist_ok=True)
-    arquivo = pasta / "autos.html"
-    arquivo.write_text(visualizar_mod.gerar_html(dados, f"{datetime.now():%d/%m/%Y %H:%M}"), encoding="utf-8")
-    niveis: dict[str, int] = {}
-    for l in dados["linhas"]:
-        for c in l["c"].values():
-            niveis[c[1]] = niveis.get(c[1], 0) + 1
-    tamanho = arquivo.stat().st_size / 1e6
-    typer.echo(f"{len(dados['linhas']):,} autos, células por nível {niveis}, {tamanho:.1f} MB: {arquivo}"
+    anda = visualizar_mod.andamento(cfg.banco, cfg.dados)
+    indice, linhas = visualizar_mod.montar({f: p for f, p in pastas.items() if p.exists()},
+                                           conteudo["autos"], g, anda)
+    arquivo = visualizar_mod.gravar(cfg.dados / "visualizacao", indice, linhas,
+                                    f"{datetime.now():%d/%m/%Y %H:%M}",
+                                    f"{data_foto[3]}/{data_foto[2]}/{data_foto[1]}")
+    contagem: dict[str, int] = {}
+    for l in indice["linhas"]:
+        for k in range(1, len(l[4]), 2):
+            contagem[l[4][k]] = contagem.get(l[4][k], 0) + 1
+    nomes = {v: k for k, v in visualizar_mod.ENCONTRO.items()}
+    resumo = ", ".join(f"{nomes[k]} {v:,}" for k, v in sorted(contagem.items(), key=lambda x: -x[1]) if k in nomes)
+    tamanho = sum(f.stat().st_size for f in arquivo.parent.rglob("*") if f.is_file()) / 1e6
+    typer.echo(f"{len(indice['linhas']):,} autos · encontros: {resumo} · {tamanho:.0f} MB: {arquivo}"
                .replace(",", "."))
 
 
