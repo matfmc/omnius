@@ -865,7 +865,11 @@ def _julgamento(p, instancia: int, auto: dict, valor_julgado: dict, do_resumo: d
     conf_r = _confianca_resultado(p, resultado)
     if mudou_valor and resultado in ("HOMOLOGADO PARCIALMENTE", "HOMOLOGADO MAJORADO"):
         conf_r = "alta"  # "Valor do auto julgado" do Resumo contra o lavrado: confirmado nas leituras
-    evid(f"julgamentos[{idx}].resultado", p.sei, p.titulo, texto[-1500:][:300], conf_r)
+    # Trecho da evidência: o dispositivo ("DECIDO ..."), não um pedaço qualquer do fim.
+    marcas = list(re.finditer(r"(?:D\s?E\s?C\s?I\s?D\s?O|DECIDE-SE|DECIDIMOS|PARTE DISPOSITIVA|"
+                              r"ANTE O EXPOSTO|DIANTE DO EXPOSTO|PELO EXPOSTO)", texto, re.I))
+    trecho_r = texto[marcas[-1].start():] if marcas and len(texto) - marcas[-1].start() > 40 else texto[-1500:]
+    evid(f"julgamentos[{idx}].resultado", p.sei, p.titulo, re.sub(r"\s+", " ", trecho_r)[:300], conf_r)
     evid(f"julgamentos[{idx}].observacao", p.sei, p.titulo, p.titulo)
     for campo, valor in (("situacao_embargo", sit_embargo), ("situacao_apreensao", sit_apreensao)):
         if valor:

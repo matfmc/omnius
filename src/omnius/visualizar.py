@@ -53,13 +53,38 @@ ENCONTRO = {"igual": "i", "diverge": "d", "so_coletado": "s", "so_gaijul": "g", 
             "marcador": "k", "nao_coletado": "n"}
 
 
+AJUDA = {
+    "numero_ai": "Número do auto de infração. Vem do título do documento na árvore do SEI ou do cabeçalho das decisões.",
+    "serie": "Letra da série do auto de papel (ex.: 024809-A). Auto eletrônico não tem série.",
+    "origem": "PAPEL ou ELETRONICO, deduzido do formato do número.",
+    "conhecimento_autoria": "Se o autor é conhecido. Deduzido do autuado identificado, ou 'autor desconhecido'.",
+    "autuado": "Nome do autuado. Cabeçalho 'INTERESSADO:' das decisões, Resumo da COARR ou Relatório Circunstanciado.",
+    "tipo_documento": "CPF, CNPJ ou não informado, pelo número de dígitos ou pela máscara.",
+    "documento": "CPF/CNPJ só com dígitos. Muitas peças trazem o CPF mascarado (***.123.456-**).",
+    "valor_multa": "Valor lavrado no auto. Preferência: 'Valor do auto lavrado' do Resumo.",
+    "data_lavratura": "Data em que o auto foi lavrado ('lavrado em', 'imputada a X, em', Resumo).",
+    "artigo_1": "Artigo do Decreto 6.514/2008 do enquadramento principal.",
+    "tipo_infracao": "Seção do Decreto 6.514/2008 a que o artigo pertence (deduzido do artigo).",
+    "nome_uc": "Unidade de conservação, como escrita no documento.",
+    "data_julgamento": "Data da assinatura da autoridade julgadora na decisão, ou a do Resumo.",
+    "resultado": "Resultado da decisão, pelo dispositivo ('DECIDO ...'). PARCIALMENTE/MAJORADO vêm do valor fixado comparado com o lavrado.",
+    "unidade_julgamento": "Quem julgou, como escrito no cabeçalho da decisão (ex.: 'GERÊNCIA REGIONAL 4').",
+    "situacao_embargo": "O que a decisão fez com o embargo (MANTIDO, LEVANTADO, CANCELADO...).",
+    "situacao_apreensao": "O que a decisão fez com a apreensão.",
+    "valor_multa_j": "Valor fixado na decisão, quando diferente do lavrado.",
+    "observacao": "Nº SEI e título da decisão de onde o julgamento saiu.",
+    "termos": "Termos de embargo, apreensão, depósito etc., pelos títulos da árvore do processo.",
+}
+
+
 def colunas() -> list[dict]:
-    cols = [{"id": f"auto.{c}", "grupo": "Auto de infração", "rotulo": ROTULOS.get(c, c), "campo": c}
-            for c in COLUNAS_AUTO]
-    cols.append({"id": "termos", "grupo": "Termos", "rotulo": "Termos", "campo": "termos"})
+    cols = [{"id": f"auto.{c}", "grupo": "Auto de infração", "rotulo": ROTULOS.get(c, c), "campo": c,
+             "ajuda": AJUDA.get(c, "")} for c in COLUNAS_AUTO]
+    cols.append({"id": "termos", "grupo": "Termos", "rotulo": "Termos", "campo": "termos", "ajuda": AJUDA["termos"]})
     for inst in (1, 2):
         cols += [{"id": f"j{inst}.{c}", "grupo": f"Julgamento {inst}ª instância",
-                  "rotulo": ROTULOS.get(c, c), "campo": c} for c in CAMPOS_JULGAMENTO]
+                  "rotulo": ROTULOS.get(c, c), "campo": c,
+                  "ajuda": AJUDA.get("valor_multa_j" if c == "valor_multa" else c, "")} for c in CAMPOS_JULGAMENTO]
     return cols
 
 
@@ -455,7 +480,10 @@ td.cel{cursor:help}
 .trilho i{display:block;width:22px;height:5px;border-radius:3px}
 #tabela tr.l td{height:44px;overflow:hidden}
 #tabela td.esp{padding:0;border:0;background:transparent}
-#dica{position:fixed;z-index:10;max-width:470px;background:var(--dica);color:var(--dica-t);border-radius:8px;padding:10px 12px;font-size:12px;box-shadow:0 6px 24px rgba(0,0,0,.25);display:none;pointer-events:none}
+#dica a{color:inherit;text-decoration:underline}
+#dica .fonte{margin-top:6px}
+#dica .sug{font-style:italic}
+#dica{position:fixed;z-index:10;max-width:520px;max-height:80vh;overflow:auto;background:var(--dica);color:var(--dica-t);border-radius:8px;padding:10px 12px;font-size:12px;box-shadow:0 6px 24px rgba(0,0,0,.25);display:none;pointer-events:none}
 #dica.fixa{pointer-events:auto;user-select:text}
 #dica h4{margin:0 0 6px;font-size:12px}
 #dica .f{margin-top:7px;padding-top:7px;border-top:1px solid rgba(127,127,127,.35)}
@@ -742,23 +770,66 @@ document.getElementById('caixa').addEventListener('scroll', () => {
 });
 window.addEventListener('resize', () => { cancelAnimationFrame(pedido); pedido = requestAnimationFrame(renderizar); });
 
+const EXPLICA_NIVEL = {
+  a: 'Achado por regra de fórmula fixa (rótulo de formulário, dispositivo padrão "DECIDO pela...", cabeçalho, título da árvore) ou confirmado por duas fontes. Regras que concordam ≥95% com o GAIJUL também ficam aqui.',
+  m: 'Achado por palavra-chave ou frase menos padronizada. Costuma estar certo, mas vale conferir no documento.',
+  b: 'Evidência fraca ou valor deduzido de outro campo pouco seguro. Conferir antes de usar.',
+  c: 'As fontes discordam entre si, ou o número do auto no documento não é o da chave do GAIJUL.',
+};
+const EXPLICA_ENC = {
+  i: 'O valor coletado é o mesmo do GAIJUL (comparando a forma padronizada: GR 4 = GR4, EIJAI = EJUNI).',
+  d: 'O GAIJUL tem outro valor. Pode ser erro do GAIJUL, convenção diferente (ex.: GAIJUL grava HOMOLOGADO mesmo com multa reduzida) ou erro da coleta: veja o trecho.',
+  s: 'O GAIJUL está vazio e a coleta achou: é o que dá para completar no GAIJUL.',
+  g: 'O GAIJUL tem e a coleta não achou. Em geral a peça está restrita, só em imagem (sem OCR) ou não foi baixada.',
+  t: 'Texto livre diferente (descrição, observação): só para ler lado a lado.',
+  k: 'O GAIJUL tem só um marcador (EM JULGAMENTO / DECISÃO RECORRIDA), não um resultado.',
+  n: 'O processo ainda não foi processado; o valor mostrado é o do GAIJUL.',
+};
+const pasta = l => `../documentos/${encodeURIComponent(l[1])}/`;
+
+function sugestao(n, e, v) {
+  if (n === 'c') return 'Abra os documentos do processo e confira o número do auto e o dispositivo da decisão.';
+  if (comparar && e === 'd') return 'Compare o trecho com o valor do GAIJUL; se o trecho é o dispositivo da decisão, o GAIJUL provavelmente está desatualizado ou usa outra convenção.';
+  if (comparar && e === 'g') return 'Se o processo tem peça restrita ou só imagem, o valor do GAIJUL pode ser o único disponível.';
+  if (n === 'm' || n === 'b') return 'Conferir no documento citado abaixo.';
+  return '';
+}
+
 function conteudoDica(td) {
   const l = filtradas[+td.dataset.l], det = detalhe(l) || {c: {}, obs: [], and: []}, i = +td.dataset.i;
   if (i < 0) {
     const et = ETAPAS.map((e, k) => `<div class="et"><i class="s-${l[3][k]}"></i>${esc(det.and[k] || e.nome)}</div>`).join('');
-    return `<h4>${esc(l[0])}</h4><div class="meta">Processo ${esc(l[1])}</div><div class="f">${et}</div>` +
-      (det.obs.length ? det.obs.map(o => `<div class="f">${esc(o)}</div>`).join('') : '');
+    let cont = {a: 0, m: 0, b: 0, c: 0, d: 0, s: 0, g: 0};
+    for (let k = 0; k < NC; k++) { const n = nivel(l, k), e = enc(l, k); if (cont[n] !== undefined) cont[n]++; if ('dsg'.includes(e) && e !== '_') cont[e]++; }
+    return `<h4>Auto ${esc(l[0])}</h4><div class="meta">Processo ${esc(l[1])} · fontes: ${esc(l[5].split('').map(x => ({r: 'regex', c: 'leitura Claude', g: 'gabarito'})[x]).join(', ') || 'nenhuma ainda')}</div>` +
+      `<div class="f"><b>Andamento da coleta</b>${et}</div>` +
+      `<div class="f"><b>Resumo dos campos</b><div>✔ ${cont.a} alta · ● ${cont.m} média · ▲ ${cont.b} baixa · ✖ ${cont.c} conflito</div>` +
+      (comparar ? `<div>contra o GAIJUL: ${cont.d} divergem · ${cont.s} completam · ${cont.g} só no GAIJUL</div>` : '') + `</div>` +
+      (det.obs.length ? `<div class="f"><b>Observações da leitura</b>${det.obs.map(o => `<div>${esc(o)}</div>`).join('')}</div>` : '') +
+      `<div class="f"><a href="${pasta(l)}" target="_blank">Abrir os documentos baixados do processo</a></div>`;
   }
   const c = C[i], v = det.c[i] || ['', '', [], ''], n = nivel(l, i), e = enc(l, i);
-  let h = `<h4>${esc(c.grupo)} · ${esc(c.rotulo)} <span class="meta">(${esc(c.campo)})</span></h4>`;
-  if (n !== '_') h += `<div><b class="i-${n}">${ICONE[n]}</b> ${NIVEL[n]}</div>`;
-  if (comparar && e !== '_') h += `<div class="nota">GAIJUL: ${esc(v[3] || '—')} · ${ENC[e]}</div>`;
+  let h = `<h4>${esc(c.rotulo)} <span class="meta">· ${esc(c.grupo)} · coluna ${esc(c.campo)} do GAIJUL</span></h4>`;
+  if (c.ajuda) h += `<div class="meta">${esc(c.ajuda)}</div>`;
+  h += `<div class="f"><b>Valor coletado:</b> ${esc(v[0] || '—')}`;
+  if (n !== '_') h += `<div><b class="i-${n}">${ICONE[n]}</b> <b>${NIVEL[n]}</b> — ${EXPLICA_NIVEL[n]}</div>`;
+  else h += `<div>A coleta não achou este campo.</div>`;
+  h += `</div>`;
+  if (comparar && e !== '_') h += `<div class="f"><b>GAIJUL:</b> ${esc(v[3] || '—')} · <b>${ENC[e]}</b><div>${EXPLICA_ENC[e]}</div></div>`;
   if (v[1]) h += `<div class="nota">${esc(v[1])}</div>`;
-  for (const [fonte, valor, sei, titulo, trecho, conf, ded] of v[2]) {
-    h += `<div class="f"><b>${esc(fonte)}</b>: ${esc(valor)}` +
-      `<div class="meta">${sei ? 'SEI ' + esc(sei) + ' · ' : ''}${esc(titulo)}${conf ? ' · evidência ' + esc(conf) : ''}${ded ? ' · deduzido de outro campo' : ''}</div>` +
-      (trecho ? `<div class="t">“${esc(trecho)}”</div>` : '') + `</div>`;
+  if (v[2].length) {
+    h += `<div class="f"><b>De onde veio</b></div>`;
+    for (const [fonte, valor, sei, titulo, trecho, conf, ded] of v[2]) {
+      const onde = ded ? 'deduzido de outro campo' : titulo === 'Resumo' ? 'Resumo processual (COARR)' :
+        titulo === 'texto' ? 'texto das peças do processo' : (titulo || 'título da árvore do processo');
+      h += `<div class="fonte"><b>${esc(fonte)}</b>: ${esc(valor)}` +
+        `<div class="meta">${sei ? 'documento SEI ' + esc(sei) + ' · ' : ''}${esc(onde)}${conf ? ' · evidência ' + esc(conf) : ''}</div>` +
+        (trecho ? `<div class="t">“${esc(trecho)}”</div>` : '') + `</div>`;
+    }
   }
+  const sug = sugestao(n, e, v);
+  if (sug) h += `<div class="f sug">💡 ${esc(sug)}</div>`;
+  h += `<div class="f"><a href="${pasta(l)}" target="_blank">Abrir os documentos baixados do processo ${esc(l[1])}</a> · clique na célula para fixar</div>`;
   return h;
 }
 
