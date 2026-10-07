@@ -49,13 +49,14 @@ def normalizar(campo: str, valor):
     return re.sub(r"\s+", " ", _sem_acento(s).upper())
 
 
-def situacao(campo: str, gaijul, sei) -> str:
+def situacao(campo: str, gaijul, sei, falso_e_padrao: bool = True) -> str:
     if campo == "resultado" and gaijul in MARCADORES:
         return "marcador" if sei is None else "so_sei"
     g, s = normalizar(campo, gaijul), normalizar(campo, sei)
     # Os booleanos do GAIJUL são NOT NULL com padrão false: false lá não afirma que
     # não houve, só que ninguém marcou. Contra um SEI sem informação, não há nada.
-    if g is False and s is None:
+    # No gabarito (falso_e_padrao=False), false é afirmação e conta.
+    if falso_e_padrao and g is False and s is None:
         return "vazio"
     if g is None and s is None:
         return "vazio"
@@ -68,12 +69,14 @@ def situacao(campo: str, gaijul, sei) -> str:
     return "igual" if g == s else "diverge"
 
 
-def _linha(grupo: str, id_: str, campo: str, caminho: str | None, gaijul, sei, rotulo=None) -> dict:
-    return {"grupo": grupo, "id": id_, "campo": campo, "rotulo": rotulo, "caminho": caminho,
-            "gaijul": gaijul, "sei": sei, "situacao": situacao(campo, gaijul, sei)}
+def comparar(reg: Registro, g: dict, falso_e_padrao: bool = True) -> list[dict]:
+    """`reg` é o lado do SEI; `g` a referência (GAIJUL exportado, ou um gabarito
+    convertido por `como_referencia`)."""
 
+    def _linha(grupo: str, id_: str, campo: str, caminho: str | None, gaijul, sei, rotulo=None) -> dict:
+        return {"grupo": grupo, "id": id_, "campo": campo, "rotulo": rotulo, "caminho": caminho,
+                "gaijul": gaijul, "sei": sei, "situacao": situacao(campo, gaijul, sei, falso_e_padrao)}
 
-def comparar(reg: Registro, g: dict) -> list[dict]:
     linhas = []
     ga, sa = g.get("auto", {}), reg.auto.model_dump()
     for c in COLUNAS_AUTO:
@@ -105,7 +108,7 @@ def comparar(reg: Registro, g: dict) -> list[dict]:
             linhas.append(_linha(f"julgamento_{inst}", f"julgamento{inst}.{c}", c, caminho,
                                  g1.get(c), s1.get(c)))
 
-    for i, e in enumerate(reg.extras):
+    for i, e in enumerate(reg.extras if falso_e_padrao else []):
         texto = e.descricao + (f" ({e.data})" if e.data else "") + (f" · SEI {e.sei}" if e.sei else "")
         linhas.append({"grupo": "extras", "id": f"extra.{i}", "campo": e.assunto, "rotulo": None,
                        "caminho": f"extras[{i}]", "gaijul": None, "sei": texto, "situacao": "extra"})

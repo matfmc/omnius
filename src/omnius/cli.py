@@ -33,8 +33,11 @@ from . import arvore as arvore_mod
 from . import comparar as comparar_mod
 from . import conferencia as conferencia_mod
 from . import documentos as documentos_mod
+from . import avaliacao as avaliacao_mod
 from . import gaijul, relatorio
 from . import ocr as ocr_mod
+from . import pacote as pacote_mod
+from . import pistas as pistas_mod
 from .config import Config, carregar
 from . import esquema
 from .estado import Banco
@@ -493,6 +496,81 @@ def conferencia() -> None:
     a_conferir = sum(1 for a in com_gabarito for l in a["linhas"]
                      if l["situacao"] in ("diverge", "so_sei", "so_gaijul", "marcador", "extra"))
     typer.echo(f"{len(com_gabarito)} autos com gabarito, {a_conferir} campos a conferir: {arquivo}")
+
+
+def _autos_com_pacote(cfg: Config) -> list[dict]:
+    """Autos da amostra cujo processo tem documentos baixados."""
+    banco = Banco(cfg.banco)
+    amostra = banco.amostra()
+    banco.fechar()
+    return [a for a in amostra if (cfg.dados / "documentos" / a["numero"] / "indice.json").exists()]
+
+
+@app.command()
+def pacotes(
+    orcamento: Annotated[int, typer.Option(help="Máximo de caracteres por pacote.")] = pacote_mod.ORCAMENTO,
+) -> None:
+    """Monta o pacote de texto de cada processo da amostra (o que a extração lê)."""
+    cfg = carregar()
+    pasta = cfg.dados / "pacotes"
+    pasta.mkdir(parents=True, exist_ok=True)
+    feitos, total = set(), 0
+    typer.echo("processo              caracteres  ~tokens  peças  cortadas  não couberam")
+    for a in _autos_com_pacote(cfg):
+        if a["numero"] in feitos:
+            continue
+        feitos.add(a["numero"])
+        p = pacote_mod.montar(cfg.dados / "documentos" / a["numero"], orcamento)
+        (pasta / f"{a['numero']}.txt").write_text(p.texto, encoding="utf-8")
+        total += p.caracteres
+        cortadas = sum(x.cortada for x in p.pecas)
+        typer.echo(f"{a['numero']}  {p.caracteres:>10,}  {pacote_mod.tokens_aproximados(p.texto):>7,}  "
+                   f"{len(p.pecas):>5}  {cortadas:>8}  {len(p.omitidas):>12}".replace(",", "."))
+    media = total // max(len(feitos), 1)
+    typer.echo(f"\n{len(feitos)} pacotes em {pasta}; média de {media:,} caracteres "
+               f"(~{media // 4:,} tokens) por processo".replace(",", "."))
+
+
+@app.command("regex")
+def regex_cmd() -> None:
+    """Extração só por regex na amostra, avaliada contra o gabarito (linha de base)."""
+    cfg = carregar()
+    saida = cfg.dados / "extracao" / "regex"
+    saida.mkdir(parents=True, exist_ok=True)
+    todas = []
+    for a in _autos_com_pacote(cfg):
+        pasta = cfg.dados / "documentos" / a["numero"]
+        p = pacote_mod.montar(pasta)
+        arvore = json.loads((pasta / "indice.json").read_text(encoding="utf-8"))["documentos"]
+        reg = pistas_mod.extrair(a["chave_ai"], p, arvore)
+        arquivo_registro(saida, a["chave_ai"]).write_text(
+            json.dumps(reg.model_dump(), ensure_ascii=False, indent=2), encoding="utf-8")
+        gab = arquivo_registro(cfg.dados / "gabarito", a["chave_ai"])
+        if gab.exists():
+            ref = esquema.Registro.model_validate_json(gab.read_text(encoding="utf-8"))
+            todas += [{"chave_ai": a["chave_ai"], **l} for l in avaliacao_mod.avaliar(reg, ref)]
+    _mostrar_avaliacao(cfg, "regex", todas)
+
+
+def _mostrar_avaliacao(cfg: Config, nome: str, linhas: list[dict]) -> None:
+    pasta = cfg.dados / "extracao"
+    with (pasta / f"avaliacao-{nome}.csv").open("w", encoding="utf-8-sig", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=["chave_ai", "campo", "resultado", "extraido", "gabarito"], delimiter=";")
+        w.writeheader()
+        w.writerows(linhas)
+    res = avaliacao_mod.resumo(linhas)
+    typer.echo(f"{len({l['chave_ai'] for l in linhas})} autos avaliados contra o gabarito ({nome})\n")
+    typer.echo(f"{'campo':36}{'acerto':>8}{'erro':>6}{'sobrou':>8}{'faltou':>8}{'precisão':>10}{'cobertura':>11}")
+    for campo, r in sorted(res.items()):
+        pct = lambda v: "-" if v is None else f"{100 * v:.0f}%"
+        typer.echo(f"{campo:36}{r['acerto']:>8}{r['erro']:>6}{r['sobrou']:>8}{r['faltou']:>8}"
+                   f"{pct(r['precisao']):>10}{pct(r['cobertura']):>11}")
+    a = sum(r["acerto"] for r in res.values())
+    e = sum(r["erro"] + r["sobrou"] for r in res.values())
+    f_ = sum(r["faltou"] for r in res.values())
+    typer.echo(f"\ntotal: {a} acertos, {e} erros ou sobras, {f_} faltando · "
+               f"precisão {100 * a / max(a + e, 1):.0f}% · cobertura {100 * a / max(a + f_, 1):.0f}%")
+    typer.echo(f"detalhe: {pasta / f'avaliacao-{nome}.csv'}")
 
 
 @app.command()

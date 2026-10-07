@@ -1,0 +1,60 @@
+"""Pacote e regex com textos fictícios no formato do SEI."""
+from omnius import pacote, pistas
+from omnius.pacote import Pacote, Peca
+
+
+def test_limpar_tira_rodape_e_mantem_assinatura():
+    texto = ("Decido pela homologação.\nDocumento assinado eletronicamente por\nFulana\n,\nGerente\n"
+             ", em 03/06/2025, às 05:38, conforme art. 1º\n"
+             "A autenticidade do documento pode ser conferida no site https://sei\n"
+             "e o código CRC\n1BAE4B6B\n.\nCriado por\n123")
+    limpo = pacote.limpar(texto)
+    assert "autenticidade" not in limpo and "Criado por" not in limpo
+    assert "em 03/06/2025" in limpo
+
+
+def test_paginas_relevantes():
+    paginas = "\n\n".join(f"=== página {n} ===\ntexto qualquer {n}" for n in range(1, 9))
+    paginas = paginas.replace("texto qualquer 7", "decido pela homologação do auto")
+    texto, cortou = pacote.paginas_relevantes(paginas)
+    assert cortou and "=== página 7 ===" in texto and "=== página 1 ===" in texto
+    assert "=== página 5 ===" not in texto
+
+
+def test_termos_e_ordem_da_arvore():
+    arvore = [{"titulo": "Termo de Embargo S46YPORR (19165517)", "sei": "19165517"},
+              {"titulo": "Termo de Embargo Nº IGIGIYOI (6909300)", "sei": "6909300"},
+              {"titulo": "Evidência KML do termo de embargo S46YPORR (19165525)", "sei": "19165525"},
+              {"titulo": "Termo de Apreensão (19165530)", "sei": "19165530"},
+              {"titulo": "Ordem de Fiscalização DF594770 (13619499)", "sei": "13619499"},
+              {"titulo": "Auto de Infração 024809-A (5134592)", "sei": "5134592"}]
+    reg = pistas.extrair("X", Pacote(processo="1", texto=""), arvore)
+    assert [(t.tipo_termo, t.codigo) for t in reg.termos] == [("EMBARGO", "S46YPORR"), ("EMBARGO", "IGIGIYOI")]
+    assert reg.auto.ordem_fisc == "DF594770"
+    assert (reg.auto.numero_ai, reg.auto.serie) == ("024809", "A")
+
+
+def test_resumo_e_decisao():
+    resumo = ("Resumo\nUnidade de Conservação\nParque Nacional de Caparaó\nNome/razão social\nFULANO\n"
+              "CPF/CNPJ\n103.749.946-84\nValor do auto lavrado\nR$ 800,00\nValor do auto julgado :\n"
+              "R$           600,00\nTipicidade: Artigo do Decreto Federal nº 6.514/2008:\n91")
+    decisao = ("INSTITUTO CHICO MENDES DE CONSERVAÇÃO DA BIODIVERSIDADE\nGERÊNCIA REGIONAL 4 - SUDESTE\n"
+               "decide pela homologação do Auto de Infração\nDocumento assinado eletronicamente por\nFulana\n,\n"
+               "Gerente Regional\n, em 13/08/2021, às 10:00")
+    p = Pacote(processo="1", texto="", pecas=[
+        Peca(1, "111", "Julgamento - 1ª Instância 1 (111)", "julgamento_1a", decisao),
+        Peca(0, "222", "Resumo 222", "resumo", resumo)])
+    reg = pistas.extrair("X", p, [])
+    assert reg.auto.nome_uc == "PARQUE NACIONAL DE CAPARAÓ"
+    assert (reg.auto.documento, reg.auto.tipo_documento, reg.auto.valor_multa) == ("10374994684", "CPF", 800.0)
+    (j,) = reg.julgamentos
+    assert (j.resultado, j.data_julgamento, j.unidade_julgamento, j.valor_multa) == \
+        ("HOMOLOGADO PARCIALMENTE", "2021-08-13", "GR4", 600.0)
+    assert j.observacao.startswith("Decisão SEI nº 111")
+
+
+def test_resultado_por_palavras():
+    assert pistas.resultado_por_palavras("reconheço a prescrição intercorrente", None, None) == "PRESCRITO"
+    assert pistas.resultado_por_palavras("decido pela homologação", 1000, 2000) == "HOMOLOGADO MAJORADO"
+    assert pistas.resultado_por_palavras("recurso não conhecido por intempestivo", None, None) == "RECURSO INADMITIDO"
+    assert pistas.resultado_por_palavras("encaminhe-se", None, None) is None
