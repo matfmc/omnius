@@ -59,7 +59,9 @@ class Registro:
 
 def _duracao(segundos: float) -> str:
     h, resto = divmod(int(segundos), 3600)
-    return f"{h}h{resto // 60:02d}" if h else f"{resto // 60} min"
+    if h:
+        return f"{h}h{resto // 60:02d}"
+    return f"{resto // 60} min" if resto >= 60 else f"{resto} s"
 
 
 def _salvar_brutos(cfg: Config, numero: str, paginas: list[str]) -> None:
@@ -262,6 +264,7 @@ def documentos(
     numero: Annotated[Optional[list[str]], typer.Option(help="Só estes processos (repetível).")] = None,
     refazer: Annotated[bool, typer.Option(help="Baixa de novo processos que já têm documentos.")] = False,
     pausa: Annotated[Optional[float], typer.Option(help="Segundos entre requisições (padrão: OMNIUS_PAUSA).")] = None,
+    paralelo: Annotated[int, typer.Option(help="Sessões do SEI trabalhando ao mesmo tempo.")] = 1,
 ) -> None:
     """Baixa os documentos selecionados dos processos da amostra (ou dos --numero)."""
     cfg = carregar()
@@ -279,32 +282,59 @@ def documentos(
         banco.fechar()
         return
 
-    cliente = ClienteSEI(cfg, pausa)
-    try:
-        cliente.login()
-        for i, num in enumerate(alvos, 1):
-            t0 = time.monotonic()
+    # Como em `arvore`: uma sessão do SEI por trabalhador (cada uma troca de unidade
+    # por conta própria), banco e log só na thread principal.
+    local = threading.local()
+    clientes: list[ClienteSEI] = []
+    trava = threading.Lock()
+
+    def baixar(num: str):
+        t0 = time.monotonic()
+        try:
+            cliente = getattr(local, "cliente", None)
+            if cliente is None:
+                cliente = ClienteSEI(cfg, pausa)
+                with trava:
+                    clientes.append(cliente)
+                cliente.login()
+                local.cliente = cliente
+            pasta = cfg.dados / "documentos" / num
             try:
-                try:
-                    arquivos = documentos_mod.baixar_processo(cliente, num, cfg.dados / "documentos" / num, cfg.sei_unidades_extra)
-                except SessaoExpirada:
-                    cliente.login()
-                    arquivos = documentos_mod.baixar_processo(cliente, num, cfg.dados / "documentos" / num, cfg.sei_unidades_extra)
-            except Exception as e:
-                registrar("documentos", numero=num, status="erro", erro=f"{type(e).__name__}: {e}")
-                typer.echo(f"[{i}/{len(alvos)}] {num} ERRO {type(e).__name__}: {e}")
+                arquivos = documentos_mod.baixar_processo(cliente, num, pasta, cfg.sei_unidades_extra)
+            except SessaoExpirada:
+                cliente.login()
+                arquivos = documentos_mod.baixar_processo(cliente, num, pasta, cfg.sei_unidades_extra)
+            return num, arquivos, None, int((time.monotonic() - t0) * 1000)
+        except Exception as e:
+            return num, None, f"{type(e).__name__}: {e}", int((time.monotonic() - t0) * 1000)
+
+    typer.echo(f"{len(alvos)} processos, {paralelo} sessões do SEI em paralelo")
+    typer.echo("cada linha: [andamento] processo  baixados de N na árvore  {situação: quantos}  tempo")
+    inicio = time.monotonic()
+    executor = ThreadPoolExecutor(max_workers=paralelo)
+    futuros = [executor.submit(baixar, n) for n in alvos]
+    try:
+        for i, fut in enumerate(as_completed(futuros), 1):
+            num, arquivos, erro, ms = fut.result()
+            if erro:
+                registrar("documentos", numero=num, status="erro", erro=erro)
+                typer.echo(f"[{i}/{len(alvos)}] {num} ERRO {erro}")
                 continue
             banco.gravar_arquivos(num, arquivos)
             sel = [a for a in arquivos if a.selecionado]
             situacao: dict[str, int] = {}
             for a in sel:
                 situacao[a.status] = situacao.get(a.status, 0) + 1
-            ms = int((time.monotonic() - t0) * 1000)
             registrar("documentos", numero=num, status="ok", arvore=len(arquivos),
                       baixados=len(sel), situacao=situacao, ms=ms)
             typer.echo(f"[{i}/{len(alvos)}] {num} {len(sel)} de {len(arquivos)} docs {situacao} {ms} ms")
+        typer.echo(f"fim: {len(alvos)} processos em {_duracao(time.monotonic() - inicio)}")
     finally:
-        cliente.fechar()
+        for f in futuros:
+            f.cancel()
+        executor.shutdown(wait=True)
+        for c in clientes:
+            c.fechar()
         banco.fechar()
 
 

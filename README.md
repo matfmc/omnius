@@ -36,6 +36,7 @@ uv run omnius login                         # testa o login e a troca para a EJU
 uv run omnius arvore --limite 200 --aleatorio
 uv run omnius arvore --numero 02127.003124/2024-21
 uv run omnius arvore --refazer erro         # tenta de novo os que deram erro
+uv run omnius arvore --limite 0 --paralelo 12   # todos, com 12 sessões do SEI
 uv run omnius reprocessar                   # relê as árvores guardadas, sem ir ao SEI
 uv run omnius validar                       # relatório em dados/relatorios/
 ```
