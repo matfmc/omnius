@@ -284,14 +284,16 @@ def documentos(
         if todos:
             # Só processos cuja árvore tem peça selecionada; os com decisão no título primeiro,
             # para que uma interrupção deixe pronto o que mais importa.
-            sel = ",".join(f"'{c}'" for c in classificar_mod.SELECIONADAS)
-            dec = ",".join(f"'{c}'" for c in classificar_mod.DECISOES)
-            alvos = [n for (n,) in banco.con.execute(f"""
-                SELECT p.numero FROM processo p
-                 WHERE p.status = 'ok'
-                   AND EXISTS (SELECT 1 FROM documento d WHERE d.numero = p.numero AND d.categoria IN ({sel}))
-                 ORDER BY NOT EXISTS (SELECT 1 FROM documento d WHERE d.numero = p.numero
-                                         AND d.categoria IN ({dec})), p.numero""")]
+            # Duas buscas pelo índice de categoria e a ordem no Python: a versão com
+            # subconsultas correlacionadas levava minutos a cada partida.
+            def com_categoria(categorias) -> set[str]:
+                lista = ",".join("?" * len(categorias))
+                return {n for (n,) in banco.con.execute(
+                    f"SELECT DISTINCT numero FROM documento WHERE categoria IN ({lista})", list(categorias))}
+            ok = {n for (n,) in banco.con.execute("SELECT numero FROM processo WHERE status = 'ok'")}
+            uteis = com_categoria(classificar_mod.SELECIONADAS) & ok
+            com_decisao = com_categoria(classificar_mod.DECISOES)
+            alvos = sorted(uteis, key=lambda n: (n not in com_decisao, n))
         else:
             alvos = list(dict.fromkeys(a["numero"] for a in banco.amostra()))
         if not refazer:
