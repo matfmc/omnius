@@ -82,6 +82,17 @@ unidade abre fica com status `restrito`.
 | v1 | 86% | 18% | — |
 | v2 (2ª instância, Resumo, medidas, UC oficial) | 90% | 26% | — |
 | v3 (padrões da leitura do lote 1) | 91% | 45% | 93% / 55% |
+| v4 (lote 2: resultado pelo valor fixado, lavrado do Resumo, adesão, falsa 2ª) | — | — | 94% / 54% (gabarito + 112 lidos) |
+
+#A partir da v3 a medição usa a forma padronizada para unidade e UC
+(`avaliacao.py`, `LITERAIS`), porque a coleta grava o valor literal.
+
+Lote 2 (`dados/extracao/lotes-leitura2.json`): 96 autos escolhidos pelos
+problemas (divergência de resultado com o GAIJUL, julgamento perdido, conflito,
+2ª instância, campos de confiança média). Por limite de uso, só 6 dos 12 lotes
+(8, 12, 14, 15, 17, 18) foram concluídos com relatório; os outros 6 deixaram
+registros parciais sem `padroes-loteN.md`. Lotes menores gastam menos: preferir
+3 a 6 agentes por vez.
 
 ### Instruções para os agentes de leitura
 
