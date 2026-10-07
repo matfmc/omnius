@@ -567,6 +567,70 @@ def pacotes(
                f"(~{media // 4:,} tokens) por processo".replace(",", "."))
 
 
+def _processar_um(numero: str, chaves: list[str], dados: str) -> tuple[str, int, int, str | None]:
+    """Roda num processo à parte: pacote do processo e regex de cada auto dele."""
+    try:
+        base = Path(dados)
+        pasta = base / "documentos" / numero
+        p = pacote_mod.montar(pasta)
+        (base / "pacotes").mkdir(exist_ok=True)
+        (base / "pacotes" / f"{numero}.txt").write_text(p.texto, encoding="utf-8")
+        arvore = json.loads((pasta / "indice.json").read_text(encoding="utf-8"))["documentos"]
+        saida = base / "extracao" / "regex"
+        saida.mkdir(parents=True, exist_ok=True)
+        julgados = 0
+        for chave in chaves:
+            reg = pistas_mod.extrair(chave, p, arvore)
+            julgados += bool(reg.julgamentos)
+            arquivo_registro(saida, chave).write_text(
+                json.dumps(reg.model_dump(), ensure_ascii=False, indent=2), encoding="utf-8")
+        return numero, len(chaves), julgados, None
+    except Exception as e:
+        return numero, 0, 0, f"{type(e).__name__}: {e}"
+
+
+@app.command()
+def processar(
+    paralelo: Annotated[int, typer.Option(help="Processos do PC trabalhando ao mesmo tempo.")] = 8,
+    refazer: Annotated[bool, typer.Option(help="Refaz mesmo os que não mudaram.")] = False,
+) -> None:
+    """Pacote + regex de todos os processos já baixados, um registro por auto do GAIJUL.
+    Incremental: só refaz o processo cujo indice.json é mais novo que o pacote."""
+    cfg = carregar()
+    por_processo: dict[str, list[str]] = {}
+    for a in gaijul.autos(cfg.gaijul_dsn):
+        por_processo.setdefault(a["numero"], []).append(a["chave_ai"])
+    docs, pacotes = cfg.dados / "documentos", cfg.dados / "pacotes"
+    alvos = []
+    for indice in docs.glob("*/indice.json"):
+        numero = indice.parent.name
+        pac = pacotes / f"{numero}.txt"
+        if numero in por_processo and (refazer or not pac.exists() or pac.stat().st_mtime < indice.stat().st_mtime):
+            alvos.append(numero)
+    if not alvos:
+        typer.echo("nada novo para processar")
+        return
+    typer.echo(f"{len(alvos):,} processos para processar ({paralelo} em paralelo)".replace(",", "."))
+    inicio = ultimo = time.monotonic()
+    autos = julgados = 0
+    falhas = []
+    with ProcessPoolExecutor(max_workers=paralelo) as executor:
+        resultados = executor.map(_processar_um, alvos, [por_processo[n] for n in alvos],
+                                  [str(cfg.dados)] * len(alvos), chunksize=20)
+        for i, (numero, n_autos, n_julg, erro) in enumerate(resultados, 1):
+            if erro:
+                falhas.append(f"{numero}: {erro}")
+            autos += n_autos
+            julgados += n_julg
+            if i == len(alvos) or time.monotonic() - ultimo >= 20:
+                taxa = i / (time.monotonic() - inicio)
+                typer.echo(f"── {i:,}/{len(alvos):,} processos · {taxa:.0f}/s · {autos:,} autos, "
+                           f"{julgados:,} com julgamento pela regex · falhas {len(falhas)} ──".replace(",", "."))
+                ultimo = time.monotonic()
+    for f in falhas[:10]:
+        typer.echo(f"  falha: {f}")
+
+
 @app.command("regex")
 def regex_cmd() -> None:
     """Extração só por regex na amostra, avaliada contra o gabarito (linha de base)."""
