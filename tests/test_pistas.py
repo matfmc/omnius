@@ -171,3 +171,13 @@ def test_resultado_so_no_dispositivo():
     assert r("Preliminar: a pretensão não está consumada pela prescrição, pois o prazo prescricional quinquenal "
              "não transcorreu. DECIDO: Homologar o Auto de Infração.", 100.0, None) == "HOMOLOGADO"
     assert r("DECIDO por ANULAR o Auto de Infração, cancelando a apreensão.", 100.0, None) == "ANULADO"
+
+
+def test_autuado_nao_e_rotulo_nem_icmbio():
+    assert not pistas.nome_valido("CPF/CNPJ: 444.887.934-87")
+    assert not pistas.nome_valido("CPF/CNPJ")
+    assert not pistas.nome_valido("INSTITUTO CHICO MENDES DE CONSERVAÇÃO DA BIODIVERSIDADE")
+    assert pistas.nome_valido("Jose Luiz Carnanhan")
+    dec = "INTERESSADO(S): Jose Luiz Carnanhan\nDecido pela homologação do auto."
+    p = Pacote(processo="1", texto="", pecas=[Peca(0, "1", "Julgamento - 1ª Instância 1", "julgamento_1a", dec)])
+    assert pistas.extrair("X", p, []).auto.autuado == "Jose Luiz Carnanhan"

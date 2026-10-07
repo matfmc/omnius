@@ -434,8 +434,7 @@ def _formulario(texto: str, p, auto: dict, evid) -> None:
                     auto.setdefault("tipo_documento", "NAO_INFORMADO")
                     evid("auto.tipo_documento", p.sei, p.titulo, trecho, confianca)
                     evid("auto.conhecimento_autoria", p.sei, p.titulo, trecho, confianca)
-                elif re.match(r"^[a-z]", nv) and len(v) < 120 and not re.search(r"\d{3}", v) and \
-                        not re.match(r"(icmbio|instituto chico mendes)\b", nv):
+                elif re.match(r"^[a-z]", nv) and len(v) < 120 and nome_valido(v):
                     por("autuado", v.strip(" ."), trecho)
             elif campo == "documento" and "tipo_documento" not in auto and re.search(r"\*{3}\.?\d{3}\.?\d{3}-?\*{2}", v):
                 por("tipo_documento", "CPF", trecho)
@@ -508,7 +507,7 @@ def _formulario(texto: str, p, auto: dict, evid) -> None:
             por("artigo_2", f"ART-{int(m[2])}", _trecho(corrido, m.start(), m.end(), 0))
     m = _FRASE_IMPUTADA.search(corrido)
     if m:
-        if "autuado" not in auto:
+        if "autuado" not in auto and nome_valido(m[1]):
             por("autuado", m[1].strip(), _trecho(corrido, m.start(), m.end(), 0))
         if "data_lavratura" not in auto and _data_iso(m[2]):
             por("data_lavratura", _data_iso(m[2]), _trecho(corrido, m.start(), m.end(), 0))
@@ -542,7 +541,7 @@ def _resumo(texto: str, p, auto: dict, valor_julgado: dict, do_resumo: dict, evi
         auto["nome_uc"] = uc
         evid("auto.nome_uc", p.sei, p.titulo, f"Unidade de Conservação {uc}")
     nome = depois("nome/razao social")
-    if nome and "autuado" not in auto:
+    if nome_valido(nome) and "autuado" not in auto:
         auto["autuado"] = nome
         evid("auto.autuado", p.sei, p.titulo, f"Nome/razão social {nome}")
     doc = depois("cpf/cnpj")
@@ -598,10 +597,21 @@ def _resumo(texto: str, p, auto: dict, valor_julgado: dict, do_resumo: dict, evi
 
 # --- montagem ----------------------------------------------------------------
 
-_INTERESSADO = re.compile(r"INTERESSAD[OA]\(?A?\)?\s*:?\s*\n?\s*([A-ZÀ-Ú][^\n(]{2,120}?)\s*"
+_INTERESSADO = re.compile(r"INTERESSAD[OA]S?(?:\([AOS]\))?\s*:?\s*\n?\s*([A-ZÀ-Ú][^\n(]{2,120}?)\s*"
                           r"(?:[(,–-]\s*(?:CPF|CNPJ)(?:/CNPJ)?\s*(?:n[º°o]?\.?)?\s*:?\s*([\d.\-/]{11,20})|\n|$)")
 _AUTO_CABECALHO = re.compile(r"AUTO DE (?:DE )?INFRA[ÇC][ÃA]O\s*(?:n[º°o]\.?)?\s*:\s*(\d{4,6})\s*[-–—/]\s*([A-Z])\b")
 _TIPIFICOU = re.compile(r"tipificou o Auto de Infra[çc][ãa]o lavrado no art(?:igo)?\.?\s*(\d{2,3})", re.I)
+
+
+def nome_valido(v: str | None) -> bool:
+    """Nome de autuado plausível: não é rótulo vizinho ("CPF/CNPJ"), não tem número de
+    documento nem ':' e não é o próprio ICMBio (que aparece como interessado em peças da PGF)."""
+    if not v or len(v.strip()) < 3:
+        return False
+    n = normalizar(v)
+    return not (re.search(r"\d{3}|:", v) or
+                re.match(r"(cpf|cnpj|rg\b|nome|endereco|interessad|autuad|razao social|s\)|icmbio|"
+                         r"instituto chico mendes|uniao\b|procuradoria)", n))
 
 
 def extrair(chave_ai: str, pacote: Pacote, arvore: list[dict]) -> Registro:
@@ -658,7 +668,7 @@ def extrair(chave_ai: str, pacote: Pacote, arvore: list[dict]) -> Registro:
                 auto["tipo_documento"] = "NAO_INFORMADO"
                 evid("auto.conhecimento_autoria", p.sei, p.titulo, _trecho(texto, m.start(), m.end(), 0))
                 evid("auto.tipo_documento", p.sei, p.titulo, _trecho(texto, m.start(), m.end(), 0))
-            elif 3 <= len(nome) <= 120:
+            elif len(nome) <= 120 and nome_valido(nome):
                 auto["autuado"] = nome
                 evid("auto.autuado", p.sei, p.titulo, _trecho(texto, m.start(), m.end(), 0))
             doc = re.sub(r"\D", "", m[2] or "")
