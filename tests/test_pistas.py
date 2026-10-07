@@ -107,3 +107,8 @@ def test_resultado_pelo_valor_fixado_e_nao_por_palavras():
     assert r("x" * 50 + " homologo a multa simples minorada no valor de R$ 500,00", 1000.0, None) == \
         "HOMOLOGADO PARCIALMENTE"
     assert r("decido pelo deferimento do pedido de adesão à solução legal", 1000.0, None) == "ADESÃO À SOLUÇÃO LEGAL"
+
+
+def test_unidade_ignora_destino_de_encaminhamento():
+    texto = "EQUIPE REGIONAL DE INSTRUÇÃO\nPromova-se o envio do processo à Presidência do ICMBio, para Julgamento"
+    assert pistas.unidade_do_cabecalho(texto, 2) is None

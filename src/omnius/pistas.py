@@ -173,7 +173,8 @@ _UNIDADE_CR = r"Coordena[çc][ãa]o Regional\s*(?:n\W*|da\s+)?\d+[ªº°]?|\bCR\
 
 def unidade_do_cabecalho(texto: str, instancia: int) -> str | None:
     """A unidade julgadora como escrita no cabeçalho da decisão."""
-    cabeca = texto[:1200]
+    # "envio do processo à Presidência" é o destino, não a unidade que decide.
+    cabeca = re.sub(r"(envi\w*|encaminh\w*|remet\w*)[^\n]{0,40}?\b(?:à|a|ao)\s+[^\n]*", " ", texto[:1200], flags=re.I)
     if instancia == 2:
         return _literal(cabeca, _UNIDADE_2A)
     unidade = _literal(cabeca, _UNIDADE_1A)
@@ -639,7 +640,7 @@ def extrair(chave_ai: str, pacote: Pacote, arvore: list[dict]) -> Registro:
                 observacao=f"Decisão SEI nº {sei} (segundo o Resumo)" if sei else "Segundo o Resumo da COARR"))
             trecho = f"Julgamento {instancia}a instância {do_resumo[f'data{instancia}']}"
             for campo in ("resultado", "data_julgamento", "observacao"):
-                conf = "alta" if campo == "data_julgamento" and instancia == 2 else "media"
+                conf = "alta" if campo == "data_julgamento" else "media"
                 evid(f"julgamentos[{idx}].{campo}", None, "Resumo", trecho, conf)
             if instancia == 1 and do_resumo.get("gr"):
                 evid(f"julgamentos[{idx}].unidade_julgamento", None, "Resumo", do_resumo["gr"], "media")
@@ -659,8 +660,30 @@ def extrair(chave_ai: str, pacote: Pacote, arvore: list[dict]) -> Registro:
 _RESULTADOS_CONFIAVEIS = {("julgamento_1a", "HOMOLOGADO"), ("julgamento_1a", "ADESÃO À SOLUÇÃO LEGAL")}
 
 
+# Dispositivos em 1ª pessoa, de fórmula fixa (leitura dos casos confirmados pelo
+# GAIJUL, padroes-confirmados-20..22): quando batem com o resultado, confiança alta.
+_DISPOSITIVO_FORTE = [
+    ("CANCELADO", r"decid\w* pelo cancelamento do auto|cancelamos o auto de infracao"),
+    ("ANULADO", r"decid\w* pela anulacao do auto|decide por declarar a nulidade do auto|"
+                r"declaro (a )?nul\w* do auto|(^|\. )anular o auto"),
+    ("PRESCRITO", r"declaro a prescricao|decid\w* pel[ao] (reconhecimento da )?prescricao"),
+    ("HOMOLOGADO", r"decid\w* pela homologacao do auto de infracao(?! .{0,20}parcial)|"
+                   r"decido pela manutencao da decisao da autoridade julgadora de primeira instancia|"
+                   r"recurso administrativo, o qual foi conhecido e a decisao mantida"),
+]
+
+
 def _confianca_resultado(p, resultado: str) -> str:
-    return "alta" if (p.categoria, resultado) in _RESULTADOS_CONFIAVEIS else "media"
+    if (p.categoria, resultado) in _RESULTADOS_CONFIAVEIS:
+        return "alta"
+    t = normalizar(p.texto)
+    if any(r == resultado and re.search(rx, t) for r, rx in _DISPOSITIVO_FORTE):
+        return "alta"
+    return "media"
+
+
+_MEDIDA_FORTE = {"LEVANTADO": r"levant(amos|o) (o )?(do )?embargo", "CANCELADO": r"cancelo o embargo",
+                 "MANTIDO": r"mantenho (a medida cautelar de )?(o )?embargo|homologo o embargo"}
 
 
 def _julgamento(p, instancia: int, auto: dict, valor_julgado: dict, do_resumo: dict,
@@ -692,7 +715,9 @@ def _julgamento(p, instancia: int, auto: dict, valor_julgado: dict, do_resumo: d
     evid(f"julgamentos[{idx}].observacao", p.sei, p.titulo, p.titulo)
     for campo, valor in (("situacao_embargo", sit_embargo), ("situacao_apreensao", sit_apreensao)):
         if valor:
-            evid(f"julgamentos[{idx}].{campo}", p.sei, p.titulo, valor, "media")
+            forte = campo == "situacao_embargo" and valor in _MEDIDA_FORTE and \
+                re.search(_MEDIDA_FORTE[valor], normalizar(texto))
+            evid(f"julgamentos[{idx}].{campo}", p.sei, p.titulo, valor, "alta" if forte else "media")
     if data:
         if fonte == "assinatura":
             a = assinaturas[-1]
