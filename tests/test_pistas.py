@@ -153,3 +153,10 @@ def test_regras_rodada7():
         "ADESÃO À SOLUÇÃO LEGAL"
     p = Pacote(processo="1", texto="", pecas=[Peca(0, "2", "Resumo 2", "resumo", "Julgamento em 1a instância 22/02/2016")])
     assert pistas.extrair("X", p, []).julgamentos[0].data_julgamento == "2016-02-22"
+
+
+def test_regras_rodada10_segunda_instancia():
+    r = pistas.resultado_por_palavras
+    assert r("DECIDO pela manutenção parcial da decisão", 100.0, None) == "HOMOLOGADO PARCIALMENTE"
+    assert r("DECIDO pela reforma da decisão, minorando o valor da multa", 100.0, None) == "HOMOLOGADO PARCIALMENTE"
+    assert r("DECIDO pela manutenção da decisão da autoridade julgadora de primeira instância", 100.0, None) == "HOMOLOGADO"

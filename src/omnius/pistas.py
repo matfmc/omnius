@@ -200,7 +200,7 @@ def _achou(t: str, padrao: str, negavel: bool = True) -> bool:
 
 _VALOR_FIXADO = re.compile(
     r"(?:no valor (?:ajustado |final )?de|minorando[^.;]{0,40}?para|majorando[^.;]{0,40}?para|"
-    r"mantendo o valor da multa em|ficando consolidad[ao] em|reduzindo[^.;]{0,40}?para)"
+    r"mantendo o valor da multa em|estabelecendo-a em|ficando consolidad[ao] em|reduzindo[^.;]{0,40}?para)"
     r"\s*R\$\s*([\d.]+,\d{2})", re.I)
 
 
@@ -220,6 +220,13 @@ def resultado_por_palavras(texto: str, valor_lavrado: float | None, valor_julgad
         return "MULTA CONVERTIDA EM ADVERTÊNCIA"
     if _achou(t, r"julgo improcedente o auto|auto de infracao anulado\b"):
         return "ANULADO"
+    if re.search(r"decid\w* pela (manutencao|confirmacao) parcial", t):
+        return "HOMOLOGADO PARCIALMENTE"
+    m = re.search(r"decid\w* pela reforma.{0,400}", t)
+    if m and re.search(r"majora", m[0]):
+        return "HOMOLOGADO MAJORADO"
+    if m and re.search(r"minora|reduz", m[0]):
+        return "HOMOLOGADO PARCIALMENTE"
     if _achou(t, r"extin\w* da punibilidade"):
         return "EXTINÇÃO DE PUNIBILIDADE"
     if _achou(t, r"(reconhec|declar|pronunci|decret)\w* (a |da )?(ocorrencia (da )?)?prescri|"
@@ -528,6 +535,8 @@ def _resumo(texto: str, p, auto: dict, valor_julgado: dict, do_resumo: dict, evi
     if autuacao and "data_lavratura" not in auto and _data_iso(autuacao):
         auto["data_lavratura"] = _data_iso(autuacao)
         evid("auto.data_lavratura", p.sei, p.titulo, f"Autuação {autuacao}")
+    if re.search(r"recurso nao (foi )?conhecido", normalizar(texto)):
+        do_resumo["inadmitido2"] = "sim"
     for instancia, rotulo in ((1, "julgamento 1a instancia"), (2, "julgamento 2a instancia")):
         for i, l in enumerate(linhas):
             # "Julgamento 1a instância" ou "Julgamento em 1a instância" (lote 31: 4 de 4 autos)
@@ -686,8 +695,8 @@ def extrair(chave_ai: str, pacote: Pacote, arvore: list[dict]) -> Registro:
     for instancia in (1, 2):
         if do_resumo.get(f"data{instancia}") and not any(j.instancia == instancia for j in julgamentos):
             lavrado, julgado = auto.get("valor_multa"), valor_julgado.get(instancia)
-            resultado = "HOMOLOGADO"
-            if lavrado is not None and julgado is not None:
+            resultado = "RECURSO INADMITIDO" if instancia == 2 and do_resumo.get("inadmitido2") else "HOMOLOGADO"
+            if resultado == "HOMOLOGADO" and lavrado is not None and julgado is not None:
                 resultado = ("HOMOLOGADO MAJORADO" if julgado > lavrado else
                              "HOMOLOGADO PARCIALMENTE" if julgado < lavrado else "HOMOLOGADO")
             idx = len(julgamentos)
@@ -756,6 +765,8 @@ _RESULTADOS_CONFIAVEIS = {("julgamento_1a", "HOMOLOGADO"), ("julgamento_1a", "AD
 _DISPOSITIVO_FORTE = [
     ("MULTA CONVERTIDA EM ADVERTÊNCIA", r"conversao da multa (simples )?(para|em) (a sancao de )?advertencia"),
     ("ANULADO", r"julgo improcedente o auto"),
+    ("HOMOLOGADO PARCIALMENTE", r"decid\w* pela (manutencao|confirmacao) parcial|decid\w* pela reforma.{0,400}minora"),
+    ("HOMOLOGADO MAJORADO", r"decid\w* pela reforma.{0,400}majora"),
     ("CANCELADO", r"decid\w* pelo cancelamento do auto|cancelamos o auto de infracao|fica cancelado o auto de infracao"),
     ("ANULADO", r"decid\w* pela anulacao do auto|decide por declarar a nulidade do auto|"
                 r"declaro (a )?nul\w* do auto|(^|\. )anular o auto"),
@@ -778,8 +789,8 @@ def _confianca_resultado(p, resultado: str) -> str:
 
 
 _MEDIDA_FORTE = {
-    "situacao_embargo": {"LEVANTADO": r"levant(amos|o) (o )?(do )?embargo", "CANCELADO": r"cancel(o|amos) o embargo",
-                         "MANTIDO": r"mant(enho|emos) (a medida cautelar de )?(o )?embargo|homolog(o|amos) o embargo"},
+    "situacao_embargo": {"LEVANTADO": r"levant(amos|o) (o )?(do )?embargo|decisao de levantar", "CANCELADO": r"cancel(o|amos) o embargo",
+                         "MANTIDO": r"mant(enho|emos) (a medida cautelar de )?(o )?embargo|homolog(o|amos|ando) o embargo"},
     "situacao_apreensao": {"MANTIDO": r"homolog(o|amos) a apreensao|mant(enho|emos) a apreensao|"
                                       r"manutencao da apreensao|perdimento d[oa]s? (bens|produtos|petrechos|instrumentos)",
                            "CANCELADO": r"cancel(o|amos) a apreensao",
