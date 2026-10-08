@@ -42,6 +42,18 @@ def _q(v) -> str:
     return "'" + str(v).replace("'", "''") + "'"
 
 
+_TIPOS = [("apreens", "APREENSAO"), ("embarg", "EMBARGO"), ("demol", "DEMOLICAO"), ("destrui", "DESTRUICAO"),
+          ("inutiliz", "DESTRUICAO"), ("destina", "DESTRUICAO"), ("guarda", "GUARDA"), ("deposit", "GUARDA"),
+          ("fiscaliz", "FISCALIZACAO"), ("multa", "MULTA")]
+
+
+def tipo_termo(texto) -> str | None:
+    """Tipo do termo no vocabulário do GAIJUL (ck_tipo_termo), a partir do texto do leitor."""
+    import unicodedata
+    t = "".join(c for c in unicodedata.normalize("NFKD", str(texto or "")) if not unicodedata.combining(c)).lower()
+    return next((v for k, v in _TIPOS if k in t), None)
+
+
 def _motivo(c: dict) -> str:
     ev = c.get("evidencia") or {}
     sei = f" (SEI {ev['sei']})" if ev.get("sei") else ""
@@ -104,8 +116,8 @@ def planejar(correcoes: list[dict], autos: dict[str, dict], chaves_existentes: s
             op(acao="rechavear", numero_novo=c["destino"], muda_serie=True, serie_nova=None,
                observacao_nova=(obs + "\n" if obs else "") + nota, **base)
             for t in termos:
-                if t.get("tipo_termo") and t.get("codigo"):
-                    op(acao="termo", auto_id=a["auto_id"], chave_atual=c["destino"], termo_tipo=t["tipo_termo"],
+                if tipo_termo(t.get("tipo_termo")) and t.get("codigo"):
+                    op(acao="termo", auto_id=a["auto_id"], chave_atual=c["destino"], termo_tipo=tipo_termo(t["tipo_termo"]),
                        termo_codigo=t["codigo"], termo_data=t.get("emitido_em"), motivo=base["motivo"])
             for g in grupo[1:]:
                 b = autos.get(g["chave_ai"])
@@ -121,7 +133,7 @@ def planejar(correcoes: list[dict], autos: dict[str, dict], chaves_existentes: s
             op(acao="desativar", destino_auto_id=destino["auto_id"], **base)
         elif acao == "receber_termo":
             novo = m["termos"][1][-1]
-            op(acao="termo", auto_id=a["auto_id"], chave_atual=a["chave_ai"], termo_tipo=novo.get("tipo_termo"),
+            op(acao="termo", auto_id=a["auto_id"], chave_atual=a["chave_ai"], termo_tipo=tipo_termo(novo.get("tipo_termo")),
                termo_codigo=novo.get("codigo"), termo_data=novo.get("emitido_em"), motivo=base["motivo"])
         else:
             recusadas.append({**c, "recusa": f"ação {acao} fica para conferência (não entra na carga)"})
