@@ -101,19 +101,20 @@ def _json(texto: str) -> dict:
 
 
 async def ler(client: anthropic.AsyncAnthropic, sistema: str, caso_arq: Path, saida: Path,
-              sem: asyncio.Semaphore, modelo: str = MODELO) -> tuple[str, str]:
+              sem: asyncio.Semaphore, modelo: str = MODELO, extra=None) -> tuple[str, str]:
     destino = saida / caso_arq.name
     if destino.exists():
         return caso_arq.stem, "já lido"
     caso = json.loads(caso_arq.read_text(encoding="utf-8"))
     async with sem:
         try:
-            extra = ({"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
-                     if modelo.startswith("claude-opus") else {})
+            opcoes = ({"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
+                      if modelo.startswith("claude-opus") else {})
+            conteudo = montar(caso) + ([{"type": "text", "text": extra(caso_arq)}] if extra else [])
             resp = await client.beta.messages.create(
                 model=modelo, max_tokens=16000, system=sistema,
                 output_config={"effort": "high"},
-                messages=[{"role": "user", "content": montar(caso)}], **extra,
+                messages=[{"role": "user", "content": conteudo}], **opcoes,
             )
         except anthropic.APIStatusError as e:
             return caso_arq.stem, f"erro {e.status_code}: {str(e.message)[:120]}"
@@ -133,15 +134,16 @@ async def ler(client: anthropic.AsyncAnthropic, sistema: str, caso_arq: Path, sa
     return caso_arq.stem, ",".join(f"{d.get('chave_ai')}:{d.get('decisao')}" for d in dado.get("decisoes", []))
 
 
-async def rodar(casos: list[Path], instrucoes: Path, saida: Path, paralelo: int, chave_api: str,
-                workspace: str = "", aviso=print, modelo: str = MODELO) -> None:
+async def rodar(casos: list[Path], instrucoes: Path | list[Path], saida: Path, paralelo: int, chave_api: str,
+                workspace: str = "", aviso=print, modelo: str = MODELO, extra=None) -> None:
     saida.mkdir(parents=True, exist_ok=True)
-    sistema = instrucoes.read_text(encoding="utf-8") + _AVISO_API
+    arquivos = instrucoes if isinstance(instrucoes, list) else [instrucoes]
+    sistema = "\n\n".join(a.read_text(encoding="utf-8") for a in arquivos) + _AVISO_API
     sem = asyncio.Semaphore(paralelo)
     async with anthropic.AsyncAnthropic(
             api_key=chave_api, max_retries=6, timeout=900,
             default_headers={"anthropic-workspace-id": workspace} if workspace else None) as client:
-        tarefas = [asyncio.create_task(ler(client, sistema, c, saida, sem, modelo)) for c in casos]
+        tarefas = [asyncio.create_task(ler(client, sistema, c, saida, sem, modelo, extra)) for c in casos]
         for i, t in enumerate(asyncio.as_completed(tarefas), 1):
             proc, res = await t
             aviso(f"[{i}/{len(casos)}] {proc} {res}")
