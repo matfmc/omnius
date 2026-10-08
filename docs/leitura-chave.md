@@ -15,7 +15,11 @@ Cada caso é um processo SEI. O arquivo do caso está em
   infração", de "termo de ..." ou de "notificação", com as contagens (em título
   da árvore e no texto) e até 3 trechos;
 - `documentos`: a árvore inteira, com o caminho do PDF/HTML e do texto das
-  peças baixadas.
+  peças baixadas;
+- `imagens`: as imagens já extraídas das 2 primeiras páginas dos PDFs de auto,
+  termo e notificação (JPG/PNG). Leia-as direto com Read: nesta máquina o Read
+  não abre página de PDF (falta o pdftoppm). Auto eletrônico gerado pelo sistema
+  costuma não ter imagem: o texto dele é confiável.
 
 ## O que decidir
 
@@ -62,6 +66,11 @@ Cuidados:
 - Não invente. Sem evidência suficiente, decisão `indeterminado`, explicando o
   que falta. Isso vai para um servidor ambiental conferir.
 - Não abra o GAIJUL nem a internet: só os arquivos do caso.
+- Arquivos temporários só numa subpasta sua do scratchpad (ex.: `lote012`):
+  outros agentes rodam em paralelo na mesma pasta.
+- Duplicata em que o registro que sai tem julgamento, valor ou termo que o
+  outro não tem: diga isso na `justificativa` (os dados precisam passar para o
+  registro que fica).
 
 ## Saída
 

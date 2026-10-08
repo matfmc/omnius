@@ -226,6 +226,46 @@ def dossie(autos: list[dict], texto: Texto, progresso=None) -> list[dict]:
     return saida
 
 
+def regra(item: dict, autos_proc: list[dict]) -> dict:
+    """Decisão só pelo dossiê (sem leitura), no vocabulário de docs/leitura-chave.md.
+    Serve de segunda fonte para a leitura do agente: as duas precisam concordar."""
+    sit, det = item["situacao"], item["detalhe"]
+    if sit == "confirmado":
+        return {"decisao": "manter"}
+    if sit == "grafia" and det.get("como_auto", 0) >= 2 and not det.get("gaijul_citado"):
+        if det.get("outro_no_gaijul"):
+            outro = next((a["chave_ai"] for a in autos_proc if ident(a["numero_ai"]) == ident(det["forma"])), None)
+            return {"decisao": "duplicata", "numero_correto": det["forma"], "registro_que_fica": outro}
+        return {"decisao": "corrigir_numero", "numero_correto": det["forma"]}
+    if sit == "serie" and not det.get("outro_no_gaijul") and det.get("como_auto", 0) >= 2:
+        return {"decisao": "corrigir_serie", "serie_correta": det["forma"][-1]}
+    if sit == "termo":
+        reais = [a["chave_ai"] for a in autos_proc
+                 if a["chave_ai"] != item["chave_ai"] and a.get("situacao_dossie") == "confirmado"]
+        tipo = max(det.get("tipos") or {"?": 1}, key=(det.get("tipos") or {"?": 1}).get)
+        termo = {"tipo_termo": tipo, "codigo": det["forma"]}
+        if len(reais) == 1:
+            return {"decisao": "termo_de_auto", "termo": termo, "auto_destino": reais[0]}
+        if not reais:
+            return {"decisao": "termo_sem_auto", "termo": termo}
+    return {"decisao": "indeterminado"}
+
+
+def concordam(a: dict, b: dict) -> bool:
+    """Duas decisões dizem a mesma coisa (decisão e valores que importam)."""
+    if a.get("decisao") != b.get("decisao"):
+        return False
+    d = a["decisao"]
+    campos = {"corrigir_numero": ["numero_correto"], "corrigir_serie": ["serie_correta"],
+              "duplicata": ["registro_que_fica"], "termo_de_auto": ["auto_destino"],
+              "notificacao": ["auto_destino"]}.get(d, [])
+    norm = lambda v: ident(str(v)) if v else ""
+    if d in ("termo_de_auto", "termo_sem_auto"):
+        if norm((a.get("termo") or {}).get("codigo")) != norm((b.get("termo") or {}).get("codigo")):
+            return False
+    return all(norm(a.get(c)) == norm(b.get(c)) for c in campos)
+
+
 def mencoes_do_processo(texto: Texto, processo: str) -> dict:
     """As menções em JSON simples (para os agentes e para o cartão do painel)."""
     return {idt: {k: v for k, v in e.items()} for idt, e in mencoes(texto, processo).items()}

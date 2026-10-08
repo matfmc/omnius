@@ -5,7 +5,9 @@ description = "Crawler e scraper do SEI do ICMBio para completar os autos do GAI
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "anthropic>=1.12.1",
     "httpx>=0.28",
+    "pillow>=12.3.0",
     "psycopg[binary]>=3.2",
     "pydantic>=2.13.5",
     "pypdf>=6.19.0",
