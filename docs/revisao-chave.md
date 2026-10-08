@@ -20,4 +20,8 @@ o formato da saída e o vocabulário de `decisao`. Além delas:
   decisão, comparando com a proposta do Haiku.
 
 Saída: um JSON por caso em
-`dados/tratamento/chave/leitura/opus-rev/<processo>.json`.
+`dados/tratamento/chave/leitura/opus-rev/<processo>.json` (revisão pela API) ou `leitura/haiku-rev/<processo>.json` (revisão por agente), conforme o pedido.
+
+**Só grave os arquivos dos processos do seu lote**, um por um, pelo nome exato.
+Nunca use curinga (`*.json`) para ler e regravar a pasta de saída: outros agentes
+gravam nela ao mesmo tempo.

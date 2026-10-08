@@ -330,8 +330,14 @@ def final(leituras: dict[str, dict], auto: dict | None) -> dict:
     if rev is None:
         return {"estado": "pendente", "decisao": None, "leituras": lidas}
     outras = [d for f, d in lidas.items() if f != "rev"]
+    impresso = rev.get("numero_impresso")
     if rev.get("decisao") == "indeterminado" or _CONF.get(rev.get("confianca"), 0) == 0:
         estado = "pendente"
+    elif (rev.get("decisao") == "manter" and impresso and auto
+          and ident(impresso) != ident(auto["numero_ai"]) and erro_de_digitacao(auto["numero_ai"], impresso)):
+        estado = "pendente"  # o impresso é a mesma chave com outra grafia: conferir no original, não anotar
+    elif rev.get("confianca") != "alta" and any(o.get("decisao") == "indeterminado" for o in outras):
+        estado = "pendente"  # outra leitura não conseguiu decidir e a revisão não é firme
     elif any(concordam(rev, o) for o in outras):
         estado = "confirmado" if rev["decisao"] == "manter" else "aceita"
     elif rev.get("confianca") == "alta":
@@ -409,6 +415,13 @@ def correcao(item: dict, autos: dict[str, dict]) -> list[dict]:
                 saida.append({**base, "chave_ai": destino, "processo": autos[destino]["processo"], "acao": "receber_termo",
                               "destino": c, "mudancas": {"termos": [t, t + [novo]]}})
         return saida
+    if dec == "termo_sem_auto" and c.startswith("INT-SEM-AI"):
+        # já é registro interno: a chave fica; só entra o termo que faltar
+        t = a["termos"]
+        if not termo.get("codigo") or any(ident(x["codigo"]) == ident(termo["codigo"]) for x in t):
+            return []
+        novo = {"tipo_termo": termo.get("tipo_termo"), "codigo": termo.get("codigo"), "emitido_em": a["data_lavratura"]}
+        return [{**base, "acao": "receber_termo", "destino": c, "mudancas": {"termos": [t, t + [novo]]}}]
     if dec == "termo_sem_auto":
         from .correcoes import chave_artificial
         nova = chave_artificial(a["processo"] or c)
