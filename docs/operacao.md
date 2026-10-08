@@ -144,6 +144,49 @@ Teto atual:
 
 **Cuidado ao editar `pistas.py` por script:** em strings Python que não são raw, a sequência barra-b vira o caractere de controle 0x08, que nunca casa. Isso aconteceu duas vezes. Usar strings raw e conferir, no Git Bash, com `grep -cP '[\x00-\x08]' src/omnius/pistas.py`, que deve dar 0.
 
+## Leitura em massa pelo Haiku
+
+`dados/extracao/haiku/` guarda um registro por auto lido por agentes Haiku 5.5.
+Cada agente lê lotes de 8 autos, 8 agentes por leva, seguindo
+`dados/extracao/haiku/instrucoes.md`. A leitura Haiku entra no painel e no placar
+como fonte própria, abaixo das leituras do Claude e acima da regex. O custo fica em
+~19 mil tokens por auto.
+
+Prioridades da fila:
+1. Autos em que a regex não acha julgamento, mas o GAIJUL indica que houve.
+2. Autos sem julgamento nem na regex nem no GAIJUL.
+3. Autos sem julgamento nem autoria em lugar nenhum.
+
+Rendimento por grupo:
+
+| Grupo | Autos lidos | Ganharam julgamento | Ganharam autoria |
+|---|---|---|---|
+| 1 | 120 | 87 (73%) | — |
+| 2 | 64 | 48 (75%) | — |
+| 3 | 64 | 22 (34%) | 52 (81%) |
+
+Regras que entraram nas instruções durante as levas:
+- prescrição da execução fiscal (dívida ativa, PGF/Sapiens) não é prescrição
+  administrativa;
+- minuta não assinada não é julgamento;
+- 2ª instância que revoga a 1ª tem o resultado "JULGAMENTOS ANULADOS";
+- o CNPJ 08.829.974/0001-04 é do ICMBio e nunca é documento do autuado;
+- não usar git.
+
+Na consolidação, `prescrito` vindo da dívida ativa e julgamentos tirados de minuta
+foram retirados, com nota em `observacoes`.
+
+## Quarentena: pesquisa que abre outro processo
+
+Com número inexistente, a pesquisa rápida do SEI às vezes abre outro processo que
+cita o número. O 02303.019190/2026-05, por exemplo, voltou para 25 pesquisas.
+`ClienteSEI.abrir_processo` agora só aceita a árvore se o protocolo for o número
+pesquisado.
+
+Os 88 processos afetados ficaram como `nao_encontrado`. Árvore, documentos,
+pacotes e registros deles foram movidos para `dados/quarentena/`, com backup das
+linhas do banco em `backup-88-processos.json`.
+
 ## OCR e Docker
 
 - `omnius ocr --paralelo N --lista arquivo` faz o OCR só dos processos da lista,
@@ -206,6 +249,31 @@ servidor `conferencia` do `.claude/launch.json`
   - conferência certo/errado/valor correto, salva no navegador e exportada em
     CSV.
 - Gere de novo depois de cada `processar`.
+
+## Fim da rodada 1 de coleta (2026-10-07)
+
+| Placar (`metas.csv`) | Completude | Confiança alta |
+|---|---|---|
+| Geral | 60,2% | 88,8% |
+| Prioridade (julgamento e autoria) | 76,7% | 89,2% |
+
+Precisão de 96% contra o gabarito e as leituras.
+
+- Autos com coleta: 38.217 de 39.426.
+- Leituras: gabarito (46), Claude (~200) e Haiku (248).
+- Contra o GAIJUL, no painel final:
+  - 402,5 mil campos iguais;
+  - 89,7 mil que completam o GAIJUL;
+  - 34,9 mil divergentes;
+  - 358 mil que só o GAIJUL tem.
+
+Teto da coleta por texto:
+- peças restritas, com ~1,6 mil decisões;
+- processos sem decisão na árvore, ~0,6 mil;
+- autos de papel manuscritos, que ficam ilegíveis no OCR.
+
+A próxima etapa é o tratamento dos dados (padronização e conferência), descrito na
+nota do Obsidian. Esta documentação cobre só a coleta.
 
 ## Convenções já adotadas
 

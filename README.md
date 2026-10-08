@@ -18,6 +18,8 @@ A coleta é por HTTP simples, sem navegador. O caminho pelas telas do SEI está 
 | 3. OCR dos PDFs só com imagem | `omnius ocr` | `.txt` ao lado do PDF |
 | 4. Pacote e regex | `omnius processar --paralelo 8` | `dados/pacotes/`, `dados/extracao/regex/` |
 | 5. Leitura pelo Claude Code | agentes por lote, ver [`docs/operacao.md`](docs/operacao.md) | `dados/extracao/claude/` |
+| 6. Leitura em massa (Haiku) | agentes por lote, ver [`docs/operacao.md`](docs/operacao.md) | `dados/extracao/haiku/` |
+| 7. Placar e painel | `omnius metas`, `omnius visualizar` | `dados/extracao/metas.csv`, `dados/visualizacao/autos.html` |
 
 As regras de preenchimento do dataset estão em [`docs/gabarito.md`](docs/gabarito.md).
 O passo a passo da operação, com os limites medidos do SEI e como medir a
@@ -65,6 +67,7 @@ uv run omnius --help
 | `regex` | Mede a regex contra o gabarito e a leitura |
 | `llm` | Extração com LLM via OpenRouter (pronta, parada por decisão) |
 | `visualizar` | Painel `dados/visualizacao/autos.html`: uma linha por auto do GAIJUL, andamento da coleta, confiança de cada valor e comparação com o GAIJUL (só leitura) |
+| `metas` | Placar de completude e confiança alta por campo, com o histórico das rodadas |
 | `comparar` / `conferencia` | Comparação com o GAIJUL e página de conferência |
 
 ## Testes
