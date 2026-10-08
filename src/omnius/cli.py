@@ -658,7 +658,7 @@ def visualizar(
     conteudo = json.loads(foto.read_text(encoding="utf-8"))
     g = {a["chave_ai"]: a for a in conteudo["exportados"]}
     data_foto = re.search(r"(\d{4})(\d{2})(\d{2})", foto.stem)
-    pastas = {"gabarito": cfg.dados / "gabarito", "claude": cfg.dados / "extracao" / "claude",
+    pastas = {"gabarito": cfg.dados / "gabarito", "claude": cfg.dados / "extracao" / "claude", "haiku": cfg.dados / "extracao" / "haiku",
               "regex": cfg.dados / "extracao" / "regex"}
     anda = visualizar_mod.andamento(cfg.banco, cfg.dados)
     indice, linhas = visualizar_mod.montar({f: p for f, p in pastas.items() if p.exists()},
@@ -686,7 +686,7 @@ def metas(
     cfg = carregar()
     foto = max((cfg.dados / "gaijul").glob("autos-*.json"))
     conteudo = json.loads(foto.read_text(encoding="utf-8"))
-    pastas = {"gabarito": cfg.dados / "gabarito", "claude": cfg.dados / "extracao" / "claude",
+    pastas = {"gabarito": cfg.dados / "gabarito", "claude": cfg.dados / "extracao" / "claude", "haiku": cfg.dados / "extracao" / "haiku",
               "regex": cfg.dados / "extracao" / "regex"}
     indice, _ = visualizar_mod.montar({f: p for f, p in pastas.items() if p.exists()}, conteudo["autos"],
                                       {a["chave_ai"]: a for a in conteudo["exportados"]},

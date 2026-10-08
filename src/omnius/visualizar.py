@@ -43,8 +43,8 @@ from .conferencia import ROTULOS
 from .esquema import COLUNAS_AUTO, COLUNAS_JULGAMENTO, MARCADORES
 from .pistas import canonizar_uc
 
-FONTES = ("gabarito", "claude", "regex")  # ordem de preferência do valor exibido
-NOME_FONTE = {"gabarito": "gabarito", "claude": "leitura Claude", "regex": "regex"}
+FONTES = ("gabarito", "claude", "haiku", "regex")  # ordem de preferência do valor exibido
+NOME_FONTE = {"gabarito": "gabarito", "claude": "leitura Claude", "haiku": "leitura Haiku", "regex": "regex"}
 CAMPOS_JULGAMENTO = [c for c in COLUNAS_JULGAMENTO if c != "processo_decisao"]
 TRECHO_MAX = 200
 POR_PARTE = 25
@@ -356,7 +356,7 @@ def montar(pastas: dict[str, Path], autos_gaijul: list[dict], gaijul: dict[str, 
     for chave in sorted(processo_de):
         numero = processo_de[chave]
         regs = registros.get(chave, {})
-        leitura = next((NOME_FONTE[f] for f in ("gabarito", "claude") if f in regs), None)
+        leitura = next((NOME_FONTE[f] for f in ("gabarito", "claude", "haiku") if f in regs), None)
         a = anda.get(numero)
         cod_etapas, dica_etapas = etapas(a, leitura)
         processado = bool(regs)
@@ -743,7 +743,7 @@ function filtrar() {
   const fonte = document.getElementById('fonte').value, f = document.getElementById('filtro').value;
   filtradas = L.filter(l => {
     if (q && !l.busca.includes(q)) return false;
-    const leitura = /[cg]/.test(l[5]);
+    const leitura = /[cgh]/.test(l[5]);
     if (fonte === 'coletado' && !l[5]) return false;
     if (fonte === 'leitura' && !leitura) return false;
     if (fonte === 'regex' && (leitura || !l[5])) return false;
@@ -911,7 +911,7 @@ function conteudoDica(td) {
     const et = ETAPAS.map((e, k) => `<div class="et"><i class="s-${l[3][k]}"></i>${esc(det.and[k] || e.nome)}</div>`).join('');
     let cont = {a: 0, m: 0, b: 0, c: 0, d: 0, s: 0, g: 0};
     for (let k = 0; k < NC; k++) { const n = nivel(l, k), e = enc(l, k); if (cont[n] !== undefined) cont[n]++; if ('dsg'.includes(e) && e !== '_') cont[e]++; }
-    return `<h4>Auto ${esc(l[0])}</h4><div class="meta">Processo ${esc(l[1])} · fontes: ${esc(l[5].split('').map(x => ({r: 'regex', c: 'leitura Claude', g: 'gabarito'})[x]).join(', ') || 'nenhuma ainda')}</div>` +
+    return `<h4>Auto ${esc(l[0])}</h4><div class="meta">Processo ${esc(l[1])} · fontes: ${esc(l[5].split('').map(x => ({r: 'regex', c: 'leitura Claude', g: 'gabarito', h: 'leitura Haiku'})[x]).join(', ') || 'nenhuma ainda')}</div>` +
       `<div class="f"><b>Andamento da coleta</b>${et}</div>` +
       `<div class="f"><b>Resumo dos campos</b><div>✔ ${cont.a} alta · ● ${cont.m} média · ▲ ${cont.b} baixa · ✖ ${cont.c} conflito</div>` +
       (comparar ? `<div>contra o GAIJUL: ${cont.d} divergem · ${cont.s} completam · ${cont.g} só no GAIJUL</div>` : '') + `</div>` +
