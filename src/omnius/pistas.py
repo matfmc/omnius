@@ -811,6 +811,12 @@ def extrair(chave_ai: str, pacote: Pacote, arvore: list[dict]) -> Registro:
         if m:
             auto["valor_multa"] = _reais(m[5])
             evid("auto.valor_multa", None, "texto", m[0][:200])
+    # O CNPJ do próprio ICMBio aparece em peças e listas; nunca é o do autuado (leva 4 Haiku).
+    if auto.get("documento") == "08829974000104":
+        del auto["documento"]
+        if auto.get("tipo_documento") == "CNPJ":
+            del auto["tipo_documento"]
+        ev[:] = [e for e in ev if e.campo not in ("auto.documento", "auto.tipo_documento")]
     _derivados(auto, termos, julgamentos, evid, ev)
     campos_auto = {k: v for k, v in auto.items() if k in Auto.model_fields}
     return Registro(chave_ai=chave_ai, processo_pesquisado=pacote.processo, auto=Auto(**campos_auto),
