@@ -251,6 +251,14 @@ def regra(item: dict, autos_proc: list[dict]) -> dict:
     return {"decisao": "indeterminado"}
 
 
+def _termo(d: dict) -> dict:
+    """O termo da decisão (alguns leitores gravam uma lista: vale o primeiro)."""
+    t = d.get("termo")
+    if isinstance(t, list):
+        t = next((x for x in t if isinstance(x, dict)), None)
+    return t if isinstance(t, dict) else {}
+
+
 def concordam(a: dict, b: dict) -> bool:
     """Duas decisões dizem a mesma coisa (decisão e valores que importam)."""
     if a.get("decisao") != b.get("decisao"):
@@ -261,7 +269,7 @@ def concordam(a: dict, b: dict) -> bool:
               "notificacao": ["auto_destino"]}.get(d, [])
     norm = lambda v: ident(str(v)) if v else ""
     if d in ("termo_de_auto", "termo_sem_auto"):
-        if norm((a.get("termo") or {}).get("codigo")) != norm((b.get("termo") or {}).get("codigo")):
+        if norm(_termo(a).get("codigo")) != norm(_termo(b).get("codigo")):
             return False
     return all(norm(a.get(c)) == norm(b.get(c)) for c in campos)
 
@@ -404,7 +412,7 @@ def correcao(item: dict, autos: dict[str, dict]) -> list[dict]:
         return [{**base, "acao": "desativar", "destino": d.get("auto_destino") or "", "mudancas": {}}]
     if dec == "processo_errado":
         return [{**base, "acao": "processo", "destino": "", "mudancas": {"auto.processo": [a["processo"], None]}}]
-    termo = d.get("termo") or {}
+    termo = _termo(d)
     if dec == "termo_de_auto":
         destino = next((k for k in autos if ident(k) == ident(str(d.get("auto_destino") or ""))), None)
         saida = [{**base, "acao": "desativar", "destino": destino or str(d.get("auto_destino") or ""), "mudancas": {}}]
