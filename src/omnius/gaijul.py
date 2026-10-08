@@ -29,7 +29,8 @@ SELECT DISTINCT regexp_replace(a.processo, '[^0-9]', '', 'g') AS numero
 SQL_AUTOS = f"""
 SELECT a.auto_id, a.chave_ai,
        regexp_replace(a.processo, '[^0-9]', '', 'g') AS numero,
-       a.ano, a.embargo, a.prescrito,
+       a.ano, EXISTS (SELECT 1 FROM fiscalizacao.auto_sancao s
+                       WHERE s.auto_id = a.auto_id AND s.sancao = 'EMBARGO') AS embargo, a.prescrito,
        EXISTS (SELECT 1 FROM fiscalizacao.julgamento j
                 WHERE j.auto_id = a.auto_id AND j.instancia = 1) AS tem_1a,
        EXISTS (SELECT 1 FROM fiscalizacao.julgamento j
@@ -72,16 +73,43 @@ def _simples(valor):
     return valor
 
 
+def _sancao(*codigos: str) -> str:
+    lista = ", ".join(f"'{c}'" for c in codigos)
+    return f"EXISTS (SELECT 1 FROM fiscalizacao.auto_sancao s WHERE s.auto_id = a.auto_id AND s.sancao IN ({lista}))"
+
+
+# Colunas que saíram de auto_infracao nas migrações 58 a 60 do GAIJUL (sanções em
+# auto_sancao, guarda como termo, tipo e tipo de infração calculados), lidas no
+# formato antigo para a foto continuar comparável com a coleta.
+_DERIVADAS = {
+    "nome_uc": "u.nome",
+    "embargo": _sancao("EMBARGO"),
+    "apreensao": _sancao("APREENSAO"),
+    "demolicao": _sancao("DEMOLICAO"),
+    "destruicao": _sancao("DESTRUICAO"),
+    "multa": _sancao("MULTA_SIMPLES", "MULTA_DIARIA"),
+    "guarda": "EXISTS (SELECT 1 FROM fiscalizacao.termo t WHERE t.auto_id = a.auto_id AND t.tipo_termo = 'GUARDA')",
+    "tipo": "o.tipo",
+    "tipo_infracao": "e.tipo_infracao",
+}
+
+
 def exportar(dsn: str, chaves: list[str]) -> list[dict]:
     """Os autos na forma do dataset (esquema.Registro): auto, termos e julgamentos,
     com chave_ai e auto_id para casar."""
-    colunas = ", ".join("u.nome AS nome_uc" if c == "nome_uc" else f"a.{c}" for c in COLUNAS_AUTO)
+    colunas = ", ".join(f"{_DERIVADAS[c]} AS {c}" if c in _DERIVADAS else f"a.{c}" for c in COLUNAS_AUTO)
     sql_autos = (f"SELECT a.auto_id, a.chave_ai, {colunas} FROM fiscalizacao.auto_infracao a "
-                 "LEFT JOIN fiscalizacao.unidades u USING (uc_id) WHERE a.chave_ai = ANY(%s) ORDER BY a.chave_ai")
+                 "LEFT JOIN fiscalizacao.unidades u USING (uc_id) "
+                 "LEFT JOIN fiscalizacao.auto_origem_etl o USING (auto_id) "
+                 "LEFT JOIN fiscalizacao.enquadramento e ON e.codigo = a.artigo_1 "
+                 "WHERE a.chave_ai = ANY(%s) ORDER BY a.chave_ai")
     sql_termos = ("SELECT a.chave_ai, t.tipo_termo, t.codigo, t.emitido_em FROM fiscalizacao.termo t "
                   "JOIN fiscalizacao.auto_infracao a USING (auto_id) WHERE a.chave_ai = ANY(%s) "
                   "ORDER BY t.tipo_termo, t.codigo")
-    sql_julg = (f"SELECT a.chave_ai, j.instancia, {', '.join('j.' + c for c in COLUNAS_JULGAMENTO)} "
+    # mudanca_enquadramento saiu na migração 58 (no lugar, a caixa houve_alteracao).
+    julg = ", ".join("NULL::text AS mudanca_enquadramento" if c == "mudanca_enquadramento" else f"j.{c}"
+                     for c in COLUNAS_JULGAMENTO)
+    sql_julg = (f"SELECT a.chave_ai, j.instancia, {julg} "
                 "FROM fiscalizacao.julgamento j JOIN fiscalizacao.auto_infracao a USING (auto_id) "
                 "WHERE a.chave_ai = ANY(%s) ORDER BY j.instancia")
     with _conectar(dsn) as con:
