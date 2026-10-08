@@ -72,6 +72,19 @@ Cuidados:
   outro não tem: diga isso na `justificativa` (os dados precisam passar para o
   registro que fica).
 
+
+## Regra da chave (decisão do Matheus, 2026-10-08)
+
+- **A chave do GAIJUL fica**, mesmo quando é o ID do sistema AI-e e o SEI traz
+  outro código impresso no auto (mesmo autuado, data e valor), e mesmo quando o
+  auto é de papel e o GAIJUL guarda o código eletrônico ("CMX03T8K (Original:
+  013002/B)"). Nesses casos a decisão é `manter`, com o número impresso em
+  `numero_impresso` (só anotado na observação do auto).
+- Só se corrige o número quando é **erro de digitação** do mesmo código: O/0,
+  I/1, um caractere trocado, dois invertidos, um a mais ou a menos, ou a série.
+- Duplicata: se um registro tem o ID do AI-e e o outro o número impresso do mesmo
+  auto, fica o do ID do AI-e.
+
 ## Saída
 
 Um JSON por caso em `dados/tratamento/chave/leitura/<rodada>/<processo>.json`:

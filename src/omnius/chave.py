@@ -266,6 +266,132 @@ def concordam(a: dict, b: dict) -> bool:
     return all(norm(a.get(c)) == norm(b.get(c)) for c in campos)
 
 
+_CONF = {"alta": 2, "media": 1, "baixa": 0}
+
+
+def erro_de_digitacao(atual: str, novo: str) -> bool:
+    """O novo número é o mesmo código com erro de digitação (e não outro código)."""
+    a, b = ident(atual), ident(re.sub(r"[-/ ]?[AB]$", "", novo) if atual.isdigit() else novo)
+    if atual.isdigit():
+        a = ident(atual)
+    return a == b or _parecido(a, b) is not None
+
+
+def _pela_regra(d: dict, auto: dict | None) -> dict:
+    """Aplica a regra da chave: trocar por outro código (não erro de digitação) é manter + anotar."""
+    if auto and d.get("decisao") == "corrigir_numero" and d.get("numero_correto") \
+            and not erro_de_digitacao(auto["numero_ai"], str(d["numero_correto"])):
+        return {**d, "decisao": "manter", "numero_impresso": str(d["numero_correto"]).upper(),
+                "decisao_original": "corrigir_numero"}
+    return d
+
+
+def consolidar(leituras: dict[str, dict[str, dict]], autos: dict[str, dict]) -> list[dict]:
+    """Junta as leituras independentes de cada chave ({fonte: {chave: decisão}}).
+
+    aceita     as leituras concordam, nenhuma com confiança baixa: firmeza alta
+    confirmado as leituras concordam em manter
+    conflito   as leituras discordam: vai para uma terceira leitura
+    pendente   alguma leitura é indeterminada ou de confiança baixa: servidor confere
+    aguardando só uma leitura até agora
+    """
+    chaves = sorted({c for por_fonte in leituras.values() for c in por_fonte})
+    saida = []
+    for c in chaves:
+        lidas = {f: _pela_regra(por[c], autos.get(c)) for f, por in leituras.items() if c in por}
+        ds = list(lidas.values())
+        if len(ds) < 2:
+            estado = "aguardando"
+        elif any(d.get("decisao") == "indeterminado" for d in ds):
+            estado = "pendente"
+        elif not all(concordam(ds[0], d) for d in ds[1:]):
+            estado = "conflito"
+        elif min(_CONF.get(d.get("confianca"), 0) for d in ds) == 0:
+            estado = "pendente"
+        else:
+            estado = "confirmado" if ds[0]["decisao"] == "manter" else "aceita"
+        a = autos.get(c, {})
+        saida.append({"chave_ai": c, "processo": a.get("processo"), "estado": estado,
+                      "decisao": ds[0].get("decisao") if estado in ("aceita", "confirmado") else None,
+                      "leituras": lidas})
+    return saida
+
+
+def correcao(item: dict, autos: dict[str, dict]) -> list[dict]:
+    """Correções no formato do painel (correcoes.analisar) para uma decisão aceita."""
+    if item["estado"] != "aceita":
+        return []
+    d = next(iter(item["leituras"].values()))
+    c, a = item["chave_ai"], autos[item["chave_ai"]]
+    ev = next((e for x in item["leituras"].values() for e in x.get("evidencias") or [] if e.get("trecho")), {})
+    base = {"chave_ai": c, "processo": a["processo"], "regra": "chave_lote1",
+            "motivo": d.get("justificativa") or d.get("observacao") or "",
+            "evidencia": {"sei": ev.get("sei") or "", "titulo": ev.get("titulo") or "", "trecho": ev.get("trecho") or ""},
+            "fontes": sorted(item["leituras"])}
+    dec = d["decisao"]
+    if dec == "duplicata" and d.get("registro_que_fica") not in autos:
+        dec, d = "corrigir_numero", {**d, "numero_correto": d.get("numero_correto") or d.get("registro_que_fica")}
+    impresso = d.get("numero_impresso")
+    if dec == "corrigir_numero":
+        novo = re.sub(r"\s", "", (d.get("numero_correto") or "").upper())
+        if not erro_de_digitacao(a["numero_ai"], novo):
+            dec, impresso = "manter", novo
+    if dec == "manter" and impresso:
+        # Regra da chave: fica o ID do GAIJUL (AI-e); o número impresso no SEI só é anotado.
+        nota = f"Número impresso no auto (SEI): {impresso}. Fonte: Omnius (tratamento da chave)."
+        obs = a.get("observacao") or ""
+        if impresso in obs:
+            return []
+        return [{**base, "acao": "anotar", "destino": impresso,
+                 "mudancas": {"auto.observacao": [obs or None, (obs + "\n" if obs else "") + nota]}}]
+    if dec == "corrigir_numero":
+        m = re.fullmatch(r"0*(\d{3,6})[-/]?([A-Z])?", novo)
+        mud = {}
+        if m:  # papel: número de 6 dígitos e série (às vezes vinha o código eletrônico no lugar)
+            num, serie = f"{int(m[1]):06d}", (m[2] or d.get("serie_correta") or a["serie"])
+            if a["origem"] != "PAPEL":
+                mud["auto.origem"] = [a["origem"], "PAPEL"]
+            if serie != a["serie"]:
+                mud["auto.serie"] = [a["serie"], serie]
+            destino = f"{num}-{serie}" if serie else num
+        else:
+            num, destino = novo, novo
+            if a["origem"] != "ELETRONICO":
+                mud["auto.origem"] = [a["origem"], "ELETRONICO"]
+            if a["serie"]:
+                mud["auto.serie"] = [a["serie"], None]
+        return [{**base, "acao": "numero", "destino": destino,
+                 "mudancas": {"auto.numero_ai": [a["numero_ai"], num], **mud}}]
+    if dec == "corrigir_serie":
+        return [{**base, "acao": "alterar", "destino": f"{a['numero_ai']}-{d.get('serie_correta')}",
+                 "mudancas": {"auto.serie": [a["serie"], d.get("serie_correta")]}}]
+    if dec == "duplicata":
+        return [{**base, "acao": "desativar", "destino": d["registro_que_fica"], "mudancas": {}}]
+    if dec == "notificacao":
+        return [{**base, "acao": "desativar", "destino": d.get("auto_destino") or "", "mudancas": {}}]
+    if dec == "processo_errado":
+        return [{**base, "acao": "processo", "destino": "", "mudancas": {"auto.processo": [a["processo"], None]}}]
+    termo = d.get("termo") or {}
+    if dec == "termo_de_auto":
+        destino = next((k for k in autos if ident(k) == ident(str(d.get("auto_destino") or ""))), None)
+        saida = [{**base, "acao": "desativar", "destino": destino or str(d.get("auto_destino") or ""), "mudancas": {}}]
+        if destino:
+            t = autos[destino]["termos"]
+            novo = {"tipo_termo": termo.get("tipo_termo"), "codigo": termo.get("codigo"), "emitido_em": a["data_lavratura"]}
+            if all(ident(x["codigo"]) != ident(novo["codigo"] or "") for x in t):
+                saida.append({**base, "chave_ai": destino, "processo": autos[destino]["processo"], "acao": "receber_termo",
+                              "destino": c, "mudancas": {"termos": [t, t + [novo]]}})
+        return saida
+    if dec == "termo_sem_auto":
+        from .correcoes import chave_artificial
+        nova = chave_artificial(a["processo"] or c)
+        return [{**base, "acao": "rechavear", "destino": nova,
+                 "mudancas": {"auto.numero_ai": [a["numero_ai"], nova],
+                              "termos": [a["termos"], [{"tipo_termo": termo.get("tipo_termo"), "codigo": termo.get("codigo"),
+                                                         "emitido_em": a["data_lavratura"]}]]}}]
+    return []
+
+
 def mencoes_do_processo(texto: Texto, processo: str) -> dict:
     """As menções em JSON simples (para os agentes e para o cartão do painel)."""
     return {idt: {k: v for k, v in e.items()} for idt, e in mencoes(texto, processo).items()}

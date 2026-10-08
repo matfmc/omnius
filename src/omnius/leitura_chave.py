@@ -19,7 +19,7 @@ from PIL import Image
 
 from .classificar import normalizar
 
-MODELO = "claude-opus-5-5"
+MODELO = "claude-haiku-5-5"  # sem fallback no servidor; o Opus fica para a terceira leitura
 ORCAMENTO_TEXTO = 180_000  # caracteres de peças por caso
 MAX_IMAGENS = 6
 LADO_MAX = 2000
@@ -93,25 +93,27 @@ def montar(caso: dict) -> list[dict]:
 
 
 def _json(texto: str) -> dict:
-    i, j = texto.find("{"), texto.rfind("}")
-    if i < 0 or j < i:
+    """O primeiro objeto JSON da resposta (tolera texto depois e quebra de linha dentro de string)."""
+    i = texto.find("{")
+    if i < 0:
         raise ValueError("resposta sem JSON")
-    return json.loads(texto[i:j + 1])
+    return json.JSONDecoder(strict=False).raw_decode(texto[i:])[0]
 
 
 async def ler(client: anthropic.AsyncAnthropic, sistema: str, caso_arq: Path, saida: Path,
-              sem: asyncio.Semaphore) -> tuple[str, str]:
+              sem: asyncio.Semaphore, modelo: str = MODELO) -> tuple[str, str]:
     destino = saida / caso_arq.name
     if destino.exists():
         return caso_arq.stem, "já lido"
     caso = json.loads(caso_arq.read_text(encoding="utf-8"))
     async with sem:
         try:
+            extra = ({"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
+                     if modelo.startswith("claude-opus") else {})
             resp = await client.beta.messages.create(
-                model=MODELO, max_tokens=16000, system=sistema,
+                model=modelo, max_tokens=16000, system=sistema,
                 output_config={"effort": "high"},
-                betas=["server-side-fallback-2026-07-01"], fallbacks="default",
-                messages=[{"role": "user", "content": montar(caso)}],
+                messages=[{"role": "user", "content": montar(caso)}], **extra,
             )
         except anthropic.APIStatusError as e:
             return caso_arq.stem, f"erro {e.status_code}: {str(e.message)[:120]}"
@@ -132,14 +134,90 @@ async def ler(client: anthropic.AsyncAnthropic, sistema: str, caso_arq: Path, sa
 
 
 async def rodar(casos: list[Path], instrucoes: Path, saida: Path, paralelo: int, chave_api: str,
-                workspace: str = "", aviso=print) -> None:
+                workspace: str = "", aviso=print, modelo: str = MODELO) -> None:
     saida.mkdir(parents=True, exist_ok=True)
     sistema = instrucoes.read_text(encoding="utf-8") + _AVISO_API
     sem = asyncio.Semaphore(paralelo)
     async with anthropic.AsyncAnthropic(
             api_key=chave_api, max_retries=6, timeout=900,
             default_headers={"anthropic-workspace-id": workspace} if workspace else None) as client:
-        tarefas = [asyncio.create_task(ler(client, sistema, c, saida, sem)) for c in casos]
+        tarefas = [asyncio.create_task(ler(client, sistema, c, saida, sem, modelo)) for c in casos]
         for i, t in enumerate(asyncio.as_completed(tarefas), 1):
             proc, res = await t
             aviso(f"[{i}/{len(casos)}] {proc} {res}")
+
+
+# --- Message Batches API: sem limite de concorrência, metade do preço -----------
+
+def _pedido(caso_arq: Path, sistema: list[dict], modelo: str, extra=None) -> dict:
+    caso = json.loads(caso_arq.read_text(encoding="utf-8"))
+    conteudo = montar(caso)
+    if extra:
+        conteudo.append({"type": "text", "text": extra(caso_arq)})
+    return {"custom_id": caso_arq.stem, "params": {
+        "model": modelo, "max_tokens": 16000, "system": sistema, "output_config": {"effort": "high"},
+        "messages": [{"role": "user", "content": conteudo}]}}
+
+
+def enviar_lotes(casos: list[Path], instrucoes: Path | list[Path], registro: Path, chave_api: str,
+                 workspace: str = "", modelo: str = MODELO, limite_mb: float = 180, aviso=print,
+                 extra=None) -> list[str]:
+    """Envia os casos em lotes de até limite_mb e anota os ids em `registro` (JSON).
+    extra(caso_arq) -> texto acrescentado à mensagem (ex.: as propostas a revisar)."""
+    arquivos = instrucoes if isinstance(instrucoes, list) else [instrucoes]
+    sistema = [{"type": "text", "text": "\n\n".join(a.read_text(encoding="utf-8") for a in arquivos) + _AVISO_API,
+                "cache_control": {"type": "ephemeral"}}]
+    client = anthropic.Anthropic(api_key=chave_api, max_retries=6, timeout=900,
+                                 default_headers={"anthropic-workspace-id": workspace} if workspace else None)
+    ids = json.loads(registro.read_text(encoding="utf-8")) if registro.exists() else []
+    atual, tamanho = [], 0
+
+    def envia():
+        nonlocal atual, tamanho
+        if atual:
+            b = client.messages.batches.create(requests=atual)
+            ids.append(b.id)
+            registro.write_text(json.dumps(ids, indent=0), encoding="utf-8")
+            aviso(f"lote {b.id}: {len(atual)} casos, {tamanho / 1e6:.0f} MB")
+        atual, tamanho = [], 0
+
+    for c in casos:
+        p = _pedido(c, sistema, modelo, extra)
+        t = len(json.dumps(p))
+        if tamanho + t > limite_mb * 1e6:
+            envia()
+        atual.append(p)
+        tamanho += t
+    envia()
+    return ids
+
+
+def coletar_lotes(registro: Path, saida: Path, chave_api: str, workspace: str = "", aviso=print) -> dict:
+    """Grava os resultados dos lotes terminados (um JSON por caso). Devolve o estado de cada lote."""
+    client = anthropic.Anthropic(api_key=chave_api, max_retries=6, timeout=900,
+                                 default_headers={"anthropic-workspace-id": workspace} if workspace else None)
+    saida.mkdir(parents=True, exist_ok=True)
+    estado = {}
+    for bid in json.loads(registro.read_text(encoding="utf-8")):
+        b = client.messages.batches.retrieve(bid)
+        estado[bid] = b.processing_status
+        if b.processing_status != "ended":
+            continue
+        for r in client.messages.batches.results(bid):
+            destino = saida / f"{r.custom_id}.json"
+            if destino.exists():
+                continue
+            if r.result.type != "succeeded":
+                aviso(f"{r.custom_id}: {r.result.type}")
+                continue
+            msg = r.result.message
+            texto = "".join(b.text for b in msg.content if b.type == "text")
+            try:
+                dado = _json(texto)
+            except (ValueError, json.JSONDecodeError):
+                (saida / f"{r.custom_id}.bruto.txt").write_text(texto, encoding="utf-8")
+                continue
+            dado["_modelo"] = msg.model
+            dado["_uso"] = {"entrada": msg.usage.input_tokens, "saida": msg.usage.output_tokens, "lote": bid}
+            destino.write_text(json.dumps(dado, ensure_ascii=False, indent=1), encoding="utf-8")
+    return estado
