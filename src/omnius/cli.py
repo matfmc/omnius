@@ -724,7 +724,13 @@ def processar(
     Incremental: só refaz o processo cujo indice.json é mais novo que o pacote."""
     cfg = carregar()
     por_processo: dict[str, list[str]] = {}
-    for a in gaijul.autos(cfg.gaijul_dsn):
+    try:
+        lista_autos = gaijul.autos(cfg.gaijul_dsn)
+    except Exception as e:  # GAIJUL fora do ar (Docker parado): usa a última foto
+        foto = max((cfg.dados / "gaijul").glob("autos-*.json"))
+        typer.echo(f"GAIJUL indisponível ({type(e).__name__}); uso a foto {foto.name}")
+        lista_autos = json.loads(foto.read_text(encoding="utf-8"))["autos"]
+    for a in lista_autos:
         por_processo.setdefault(a["numero"], []).append(a["chave_ai"])
     docs, pacotes = cfg.dados / "documentos", cfg.dados / "pacotes"
     alvos = []
