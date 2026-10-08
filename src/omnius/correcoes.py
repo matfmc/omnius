@@ -15,9 +15,10 @@ termo_como_auto (auto eletrônico)
     - a árvore tem o auto do processo e ele está no GAIJUL: desativar, e o termo
       vai para esse auto;
     - a árvore tem documento de auto sem número legível no título: nada (conferir);
-    - senão: re-chavear para um número artificial INT-SEM-AI-<hash>, com o termo
-      ancorado nele (a convenção do GAIJUL para termo sem auto). Os julgamentos
-      seguem com o registro.
+    - senão: os termos do processo se agrupam num registro interno só,
+      INT-SEM-AI-<hash do processo> (a convenção do GAIJUL para termo sem auto), com
+      todos os termos da árvore que não são de outro registro. O primeiro registro
+      é re-chaveado; os demais são desativados e os julgamentos vão para ele.
 
 notificacao_como_auto (auto de papel)
     O número só aparece como "Notificação: <número>" no formulário cujo "Auto de
@@ -49,9 +50,9 @@ _SERIE_CABECALHO = re.compile(r"AUTO DE (?:DE )?INFRA[ÇC][ÃA]O\s*:?\s*(?:n[º�
 JANELA = 70
 
 
-def chave_artificial(chave_ai: str) -> str:
-    """Número artificial estável para o termo sem auto (formato dos INT-SEM-AI do GAIJUL)."""
-    return "INT-SEM-AI-" + hashlib.sha1(f"omnius|{chave_ai}".encode()).hexdigest()[:12].upper()
+def chave_artificial(processo: str) -> str:
+    """Número artificial estável para os termos sem auto de um processo (formato dos INT-SEM-AI do GAIJUL)."""
+    return "INT-SEM-AI-" + hashlib.sha1(f"omnius|{processo}".encode()).hexdigest()[:12].upper()
 
 
 def rotulos_no_texto(texto: str, codigo: str) -> tuple[int, dict[str, int], str]:
@@ -131,6 +132,7 @@ def analisar(exportados: list[dict], dados: Path, regex: Path | None = None) -> 
         if not pacote.exists():
             continue
         texto = None
+        grupo: list[tuple] = []  # termos cadastrados como auto, sem auto no processo: um registro interno só
         termos_arv, autos_arv, autos_sem_numero = ler_arvore(arvore_do_processo(dados / "documentos", processo))
         for r in regs:
             a, chave = r["auto"], r["chave_ai"]
@@ -174,19 +176,7 @@ def analisar(exportados: list[dict], dados: Path, regex: Path | None = None) -> 
                     elif autos_sem_numero:
                         pass  # há auto na árvore sem número no título: pode ser o deste termo
                     else:
-                        nova = chave_artificial(chave)
-                        nota = (f"Registro interno: termo de {tipo.lower()} {numero} sem auto de infração no "
-                                f"processo SEI {processo}. Não é número oficial de auto. Códigos originais: {numero}. "
-                                "Fonte: Omnius (tratamento).")
-                        mud = {"auto.numero_ai": [numero, nova], "termos": [r["termos"], r["termos"] + [termo]],
-                               "auto.observacao": [a.get("observacao"),
-                                                   (a.get("observacao") + "\n" if a.get("observacao") else "") + nota]}
-                        if a.get("serie"):
-                            mud["auto.serie"] = [a["serie"], None]
-                        saida.append({**base, "regra": "termo_como_auto", "acao": "rechavear", "destino": nova,
-                                      "motivo": f"O {numero} é {rot} sem auto de infração no processo: passa a ser "
-                                                f"registro interno {nova}, com o termo ancorado nele.",
-                                      "evidencia": ev, "mudancas": mud})
+                        grupo.append((r, termo, ev))
                     continue
 
             # notificação cadastrada como auto (papel)
@@ -207,7 +197,58 @@ def analisar(exportados: list[dict], dados: Path, regex: Path | None = None) -> 
                                       "evidencia": _ev(None, m[0]), "mudancas": {}})
                         break
 
+        if grupo:
+            saida += _agrupar(processo, grupo, termos_arv, ancorado, por_ident)
+
     saida += _series(exportados, por_ident, regex, dados)
+    return saida
+
+
+def _agrupar(processo: str, grupo: list[tuple], termos_arv: dict, ancorado: dict, por_ident: dict) -> list[dict]:
+    """Termos sem auto num processo: um registro interno só, INT-SEM-AI-<hash do processo>,
+    com todos os termos do processo. O primeiro registro do grupo é re-chaveado; os
+    demais são desativados, e os julgamentos deles vão para o registro interno."""
+    grupo = sorted(grupo, key=lambda g: g[0]["chave_ai"])
+    nova = chave_artificial(processo)
+    chaves = {r["chave_ai"] for r, _, _ in grupo}
+    ancora, _, ev_ancora = grupo[0]
+    termos, vistos = [], set()
+
+    def junta(t: dict) -> None:
+        k = _ident(t["codigo"])
+        if k not in vistos:
+            vistos.add(k)
+            termos.append(t)
+
+    for t in ancora["termos"]:
+        junta(t)
+    for _, t, _ in grupo:
+        junta(t)
+    for k, lista in termos_arv.items():  # os demais termos da árvore, se não forem de outro registro
+        if ancorado.get(k, set()) - chaves or any(x["chave_ai"] not in chaves for x in por_ident.get(k, [])):
+            continue
+        tipo, cod, _ = lista[0]
+        junta({"tipo_termo": tipo, "codigo": cod, "emitido_em": None})
+    codigos = ", ".join(f"{t['tipo_termo'].lower()} {t['codigo']}" for t in termos)
+    a = ancora["auto"]
+    nota = (f"Registro interno: termos sem auto de infração no processo SEI {processo} ({codigos}). "
+            f"Não é número oficial de auto. Códigos originais: {' / '.join(t['codigo'] for t in termos)}. "
+            "Fonte: Omnius (tratamento).")
+    mud = {"auto.numero_ai": [a.get("numero_ai"), nova], "termos": [ancora["termos"], termos],
+           "auto.observacao": [a.get("observacao"), (a.get("observacao") + "\n" if a.get("observacao") else "") + nota]}
+    if a.get("serie"):
+        mud["auto.serie"] = [a["serie"], None]
+    outros = [r["chave_ai"] for r, _, _ in grupo[1:]]
+    saida = [{"chave_ai": ancora["chave_ai"], "processo": processo, "regra": "termo_como_auto", "acao": "rechavear",
+              "destino": nova, "evidencia": ev_ancora, "mudancas": mud,
+              "motivo": f"O {a.get('numero_ai')} é termo, e o processo não tem auto de infração: vira o registro "
+                        f"interno {nova}, que reúne os {len(termos)} termo(s) do processo ({codigos})"
+                        + (f" e os julgamentos de {', '.join(outros)}" if outros else "") + "."}]
+    for r, t, ev in grupo[1:]:
+        saida.append({"chave_ai": r["chave_ai"], "processo": processo, "regra": "termo_como_auto",
+                      "acao": "desativar", "destino": nova, "evidencia": ev, "mudancas": {},
+                      "motivo": f"É o termo de {t['tipo_termo'].lower()} {t['codigo']}, agrupado no registro interno "
+                                f"{nova} do processo" + (" (os julgamentos vão para ele)." if r["julgamentos"] else ".")})
     return saida
 
 

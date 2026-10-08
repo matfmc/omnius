@@ -27,13 +27,15 @@ def test_rotulo_mais_proximo_decide():
     assert (n_auto, termos) == (1, {})
 
 
-def test_termo_sem_auto_vira_registro_interno(tmp_path):
-    processo(tmp_path, "02000000001202301", ["Ordem de Fiscalização RO052517", "Termo de Apreensão AB12CD34"])
-    c = correcoes.analisar([auto("AB12CD34", "AB12CD34")], tmp_path)
-    assert [x["acao"] for x in c] == ["rechavear"]
-    novo = c[0]["mudancas"]["auto.numero_ai"][1]
-    assert novo == correcoes.chave_artificial("AB12CD34") and novo.startswith("INT-SEM-AI-")
-    assert c[0]["mudancas"]["termos"][1] == [{"tipo_termo": "APREENSAO", "codigo": "AB12CD34", "emitido_em": "2023-01-02"}]
+def test_termos_sem_auto_agrupados_no_registro_interno_do_processo(tmp_path):
+    processo(tmp_path, "02000000001202301", ["Ordem de Fiscalização RO052517", "Termo de Apreensão AB12CD34",
+                                             "Termo de Embargo EE77FF88", "Termo de Destruição 7ZSYVXYM"])
+    c = correcoes.analisar([auto("EE77FF88", "EE77FF88"), auto("AB12CD34", "AB12CD34")], tmp_path)
+    assert [(x["chave_ai"], x["acao"]) for x in c] == [("AB12CD34", "rechavear"), ("EE77FF88", "desativar")]
+    novo = correcoes.chave_artificial("02000000001202301")
+    assert novo.startswith("INT-SEM-AI-") and c[0]["mudancas"]["auto.numero_ai"][1] == novo == c[1]["destino"]
+    assert [(t["tipo_termo"], t["codigo"]) for t in c[0]["mudancas"]["termos"][1]] == [
+        ("APREENSAO", "AB12CD34"), ("EMBARGO", "EE77FF88"), ("DESTRUICAO", "7ZSYVXYM")]
 
 
 def test_termo_de_auto_existente_e_desativado(tmp_path):

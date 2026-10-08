@@ -274,10 +274,11 @@ proposta local, que o painel mostra por cima das células. As regras estão em
   termo (título "Termo de Apreensão X" ou, no texto, sempre depois de "termo de").
   - Termo já ligado a outro auto do GAIJUL, ou o auto do processo está no GAIJUL:
     **desativar** (e o termo vai para esse auto, se ainda não estiver lá).
-  - Sem auto no processo: **re-chavear** para um número artificial
-    `INT-SEM-AI-<hash>`, com o termo ancorado nele. É a convenção do GAIJUL para
-    termo sem auto, porque o número do auto é a chave. Os julgamentos seguem com o
-    registro.
+  - Sem auto no processo: os termos se **agrupam por processo** num registro
+    interno só, `INT-SEM-AI-<hash do processo>`, com todos os termos da árvore que
+    não são de outro registro. É a convenção do GAIJUL para termo sem auto, porque
+    o número do auto é a chave. O primeiro registro do grupo é re-chaveado; os
+    demais são desativados, e os julgamentos vão para o registro interno.
   - Processo com documento de auto sem número legível no título: nada, conferir.
 - **Notificação cadastrada como auto** (papel): o número só aparece como
   "Notificação:" no formulário de outro auto do GAIJUL no mesmo processo:
@@ -285,8 +286,8 @@ proposta local, que o painel mostra por cima das células. As regras estão em
 - **Série:** o cabeçalho de uma decisão traz o mesmo número com outra série,
   nenhuma peça traz a série do GAIJUL e a nova não é de outro auto: **alterar**.
 
-Primeira rodada (foto de 07/10/2026): 456 re-chaveamentos, 8 desativações, 1 termo
-transferido e 4 séries. Ficaram de fora, por exigirem conferência: troca de
+Primeira rodada (foto de 07/10/2026): 456 re-chaveamentos (cada um num processo
+diferente, reunindo 667 termos), 8 desativações, 1 termo transferido e 4 séries. Ficaram de fora, por exigirem conferência: troca de
 número sugerida pela coleta, confusão O/0 e I/1, série sem cabeçalho e números que
 não aparecem no SEI.
 
