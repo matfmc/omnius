@@ -64,6 +64,28 @@ def unidades(dsn: str) -> list[str]:
         return [n for (n,) in con.execute("SELECT nome FROM fiscalizacao.unidades ORDER BY nome")]
 
 
+def chaves(dsn: str) -> list[dict]:
+    """Todos os autos ativos (com ou sem processo, inclusive restritos), com o que o
+    tratamento da chave precisa: número, série, origem, processo, autuado, data,
+    valor, termos e quantos julgamentos têm."""
+    sql = """
+    SELECT a.auto_id, a.chave_ai, a.numero_ai, a.serie, a.origem, a.conhecimento_autoria,
+           regexp_replace(coalesce(a.processo, ''), '[^0-9]', '', 'g') AS processo,
+           a.processos_adicionais, a.autuado, a.documento_norm AS documento, a.data_lavratura,
+           a.valor_multa, a.segredo_justica, a.observacao,
+           coalesce((SELECT json_agg(json_build_object('tipo_termo', t.tipo_termo, 'codigo', t.codigo,
+                                                       'emitido_em', t.emitido_em) ORDER BY t.codigo)
+                       FROM fiscalizacao.termo t WHERE t.auto_id = a.auto_id), '[]') AS termos,
+           (SELECT count(*) FROM fiscalizacao.julgamento j WHERE j.auto_id = a.auto_id) AS julgamentos
+      FROM fiscalizacao.auto_infracao a
+     WHERE a.removido_em IS NULL
+     ORDER BY a.chave_ai
+    """
+    with _conectar(dsn) as con:
+        con.row_factory = dict_row
+        return [{k: _simples(v) for k, v in l.items()} for l in con.execute(sql)]
+
+
 def _simples(valor):
     """Valores do Postgres em tipos que vão para JSON e CSV sem surpresa."""
     if isinstance(valor, Decimal):

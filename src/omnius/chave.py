@@ -1,0 +1,231 @@
+"""Tratamento da chave do auto (número + série), lote 1 da rodada 2.
+
+Monta, para cada auto ativo do GAIJUL, o dossiê do que o SEI diz sobre o número:
+em que títulos da árvore ele aparece, quantas vezes o texto das peças o cita
+depois de "auto de infração" e depois de "termo de ...", e quais outros números
+de auto o processo cita. Daí sai a situação de cada chave:
+
+    confirmado   o SEI cita o número como auto (título ou texto)
+    grafia       o SEI cita como auto uma grafia equivalente (O/0, I/1) ou o mesmo
+                 número com zeros à esquerda diferentes, e não a do GAIJUL
+    serie        o SEI cita o mesmo número como auto, com outra série
+    termo        o SEI cita o número só como termo
+    notificacao  o SEI cita o número só como notificação
+    parecido     o SEI não cita o número; cita como auto um número parecido (um
+                 caractere trocado, dois invertidos, um a mais ou a menos) que não
+                 é de outro auto do GAIJUL
+    outro_auto   o SEI não cita o número; cita como auto número(s) que não estão no GAIJUL
+    ausente      o SEI não cita o número nem outro auto
+    sem_sei      processo sem texto coletado (sem árvore, restrito ou sem processo)
+
+O dossiê é só evidência; a decisão (o que corrigir e com que firmeza) fica nas
+regras de decisao() e, nos casos ambíguos, na dupla leitura por agentes.
+Nada é gravado no GAIJUL.
+"""
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+from collections import Counter, defaultdict
+from pathlib import Path
+
+from .classificar import normalizar
+
+# Rótulos que antecedem um código no texto normalizado (minúsculas, sem acento).
+_ROT_AUTO = r"(?:auto\s*d[eo]\s*[il1]\s*n?\s*fra\w*|anexo\s+multa|\bai\b|\ba\.\s?i\.)"
+_TERMOS = r"embargo|apreensao|demolicao|destruicao|inutilizacao|guarda|deposito"
+_ROT_TERMO = rf"(?:termos?\s+de\s+(?:{_TERMOS}))"
+_TIPO_DO_ROTULO = re.compile(rf"termos?\s+de\s+({_TERMOS})")
+_ROT_NOTIF = r"(?:notificacao)"
+_LIGA = r"[\s:,.\-]*(?:(?:de\s+)?(?:n[o°º]?|numero|num)\.?[\s:]*)?(?:de\s+)?"
+_PAPEL = r"0*(\d{3,6})\s*[-/ ]?\s*([ab])(?![0-9a-z])"
+_ELETR = r"((?=[0-9a-z]{0,7}[0-9])(?=[0-9a-z]{0,7}[a-z])[0-9a-z]{8})(?![0-9a-z])"
+_CODIGO = re.compile(rf"(?<![0-9a-z])(?:{_PAPEL}|{_ELETR})")
+_ROTULADO = re.compile(rf"(?P<rot>{_ROT_AUTO}|{_ROT_TERMO}|{_ROT_NOTIF}){_LIGA}(?:{_PAPEL}|{_ELETR})")
+_TIPO_TERMO = {"embargo": "EMBARGO", "apreensao": "APREENSAO", "demolicao": "DEMOLICAO",
+               "destruicao": "DESTRUICAO", "inutilizacao": "DESTRUICAO", "guarda": "GUARDA", "deposito": "GUARDA"}
+_TITULO_AUTO = re.compile(r"^(?:anexo\s+)?(?:auto\s+de\s+infracao|anexo\s+multa|multa)\b(?!.*complemento)")
+_TITULO_TERMO = re.compile(rf"^(?:anexo\s+)?termos?\s+de\s+({_TERMOS})")
+_TITULO_NOTIF = re.compile(r"^(?:anexo\s+)?notificacao")
+_CAB_DOC = re.compile(r"^=== (?:DOCUMENTO|página).*$", re.M)
+
+
+def ident(numero: str, serie: str | None = None) -> str:
+    """Forma de comparar: só letras e dígitos, maiúsculas, sem zeros à esquerda."""
+    return re.sub(r"[^0-9A-Z]", "", f"{numero or ''}{serie or ''}".upper()).lstrip("0")
+
+
+def equivalente(codigo: str) -> str:
+    """Classe O/0 e I/1 (as confusões de digitação e de OCR mais comuns)."""
+    return ident(codigo).translate(str.maketrans("OI", "01")).lstrip("0")
+
+
+def _codigo(m, base: int) -> tuple[str, str]:
+    """(forma, ident) do código casado: papel '013685-B', eletrônico 'O05YR5LT'."""
+    if m.group(base):
+        n, s = m.group(base), m.group(base + 1).upper()
+        return f"{int(n):06d}-{s}", ident(n, s)
+    c = m.group(base + 2).upper()
+    return c, ident(c)
+
+
+def _parecido(a: str, b: str) -> str | None:
+    """Tipo de diferença pequena entre dois idents, ou None."""
+    if a == b:
+        return None
+    if equivalente(a) == equivalente(b):
+        return "O/0 ou I/1"
+    if len(a) == len(b):
+        dif = [i for i in range(len(a)) if a[i] != b[i]]
+        if len(dif) == 1:
+            return "um caractere trocado"
+        if len(dif) == 2 and dif[1] == dif[0] + 1 and a[dif[0]] == b[dif[1]] and a[dif[1]] == b[dif[0]]:
+            return "dois caracteres invertidos"
+        return None
+    curto, longo = sorted((a, b), key=len)
+    if len(longo) - len(curto) == 1 and any(longo[:i] + longo[i + 1:] == curto for i in range(len(longo))):
+        return "um caractere a mais ou a menos"
+    return None
+
+
+class Texto:
+    """Árvore (sqlite) e texto das peças baixadas (documentos/<processo>/*.txt)."""
+
+    def __init__(self, banco: Path, documentos: Path):
+        self.documentos = documentos
+        self.titulos: dict[str, list[tuple[str, str]]] = defaultdict(list)
+        con = sqlite3.connect(f"file:{banco}?mode=ro", uri=True)
+        try:
+            for n, t in con.execute("SELECT numero, titulo FROM documento ORDER BY numero, ordem"):
+                sei = re.search(r"\(?(\d{7,9})\)?\s*$", t or "")
+                self.titulos[n].append((t or "", sei[1] if sei else ""))
+            self.status = dict(con.execute("SELECT numero, status FROM processo"))
+        finally:
+            con.close()
+
+    def pecas(self, processo: str) -> list[tuple[str, str, str]]:
+        """[(sei, título, texto)] das peças baixadas, sem os cabeçalhos de página."""
+        pasta = self.documentos / processo
+        indice = pasta / "indice.json"
+        if not indice.exists():
+            return []
+        saida = []
+        for d in json.loads(indice.read_text(encoding="utf-8")).get("documentos", []):
+            if d.get("texto") and (pasta / d["texto"]).exists():
+                txt = (pasta / d["texto"]).read_text(encoding="utf-8", errors="replace")
+                saida.append((d.get("sei") or "", d.get("titulo") or "", _CAB_DOC.sub(" ", txt)))
+        return saida
+
+
+def mencoes(texto: Texto, processo: str) -> dict:
+    """Todos os códigos citados no processo, por papel (auto, termo, notificação), com
+    contagem em título e em texto e até 3 trechos de exemplo por código."""
+    m: dict[str, dict] = {}
+
+    def anota(cod: str, idt: str, papel: str, onde: str, sei: str, titulo: str, trecho: str):
+        e = m.setdefault(idt, {"forma": Counter(), "auto": 0, "termo": 0, "notificacao": 0,
+                               "titulo_auto": 0, "titulo_termo": 0, "titulo_notificacao": 0,
+                               "tipos_termo": Counter(), "trechos": []})
+        e["forma"][cod] += 1
+        e[f"titulo_{papel}" if onde == "titulo" else papel] += 1
+        if len(e["trechos"]) < 3 and trecho not in [t[2] for t in e["trechos"]]:
+            e["trechos"].append([sei, titulo[:90], trecho])
+        return e
+
+    for titulo, sei in texto.titulos.get(processo, []):
+        t = normalizar(titulo)
+        papel = ("auto" if _TITULO_AUTO.match(t) else "termo" if _TITULO_TERMO.match(t)
+                 else "notificacao" if _TITULO_NOTIF.match(t) else None)
+        if not papel:
+            continue
+        sem_sei = re.sub(r"\(?\d{7,9}\)?\s*$", "", t)
+        for c in _CODIGO.finditer(sem_sei):
+            cod, idt = _codigo(c, 1)
+            e = anota(cod, idt, papel, "titulo", sei, titulo, titulo)
+            if papel == "termo":
+                e["tipos_termo"][_TIPO_TERMO[_TITULO_TERMO.match(t)[1]]] += 1
+            break  # o primeiro código do título é o do documento
+    for sei, titulo, corpo in texto.pecas(processo):
+        t = normalizar(corpo)
+        for r in _ROTULADO.finditer(t):
+            rot = r["rot"]
+            papel = "termo" if rot.startswith("termo") else "notificacao" if rot.startswith("notific") else "auto"
+            cod, idt = _codigo(r, 2)
+            trecho = re.sub(r"\s+", " ", t[max(0, r.start() - 40):r.end() + 30])
+            e = anota(cod, idt, papel, "texto", sei, titulo, trecho)
+            if papel == "termo":
+                e["tipos_termo"][_TIPO_TERMO[_TIPO_DO_ROTULO.match(rot)[1]]] += 1
+    for e in m.values():
+        e["forma"] = e["forma"].most_common(1)[0][0]
+        e["tipos_termo"] = dict(e["tipos_termo"])
+    return m
+
+
+def _como_auto(e: dict) -> int:
+    return e["auto"] + e["titulo_auto"]
+
+
+def situacao(auto: dict, men: dict, idents_gaijul: set[str], tem_texto: bool) -> tuple[str, dict]:
+    """Situação da chave de um auto do GAIJUL diante das menções do seu processo."""
+    if not tem_texto:
+        return "sem_sei", {}
+    papel_digitos = auto["numero_ai"].isdigit()
+    proprio = ident(auto["numero_ai"], auto["serie"] if papel_digitos else None)
+    e = men.get(proprio)
+    if e and _como_auto(e):
+        return "confirmado", {"forma": e["forma"], "como_auto": _como_auto(e), "como_termo": e["termo"] + e["titulo_termo"]}
+    # grafia equivalente (O/0, I/1) citada como auto
+    for idt, x in men.items():
+        if idt != proprio and _como_auto(x) and equivalente(idt) == equivalente(proprio) and not papel_digitos:
+            return "grafia", {"forma": x["forma"], "como_auto": _como_auto(x),
+                              "gaijul_citado": bool(e), "outro_no_gaijul": idt in idents_gaijul}
+    # mesmo número de papel com outra série
+    if papel_digitos:
+        num = ident(auto["numero_ai"])
+        outras = [(idt, x) for idt, x in men.items() if _como_auto(x) and idt[:-1] == num and idt != proprio
+                  and not idt[-1].isdigit()]
+        if outras:
+            idt, x = max(outras, key=lambda o: _como_auto(o[1]))
+            return "serie", {"forma": x["forma"], "como_auto": _como_auto(x), "outro_no_gaijul": idt in idents_gaijul}
+    if e and (e["termo"] + e["titulo_termo"]) and not _como_auto(e):
+        return "termo", {"forma": e["forma"], "como_termo": e["termo"] + e["titulo_termo"],
+                         "tipos": e["tipos_termo"]}
+    if e and (e["notificacao"] + e["titulo_notificacao"]):
+        return "notificacao", {"forma": e["forma"]}
+    autos_sei = {idt: x for idt, x in men.items() if _como_auto(x)}
+    parecidos = [(idt, x, _parecido(proprio, idt)) for idt, x in autos_sei.items()]
+    parecidos = [p for p in parecidos if p[2] and p[0] not in idents_gaijul]
+    if parecidos:
+        idt, x, tipo = max(parecidos, key=lambda p: _como_auto(p[1]))
+        return "parecido", {"forma": x["forma"], "como_auto": _como_auto(x), "diferenca": tipo}
+    fora = {idt: x for idt, x in autos_sei.items() if idt not in idents_gaijul}
+    if fora:
+        return "outro_auto", {"formas": sorted((x["forma"], _como_auto(x)) for x in fora.values())[:6]}
+    return "ausente", {"citado": bool(e)}
+
+
+def dossie(autos: list[dict], texto: Texto, progresso=None) -> list[dict]:
+    """Situação e evidência de cada auto ativo do GAIJUL (gaijul.chaves)."""
+    idents_gaijul = {ident(a["numero_ai"], a["serie"] if a["numero_ai"].isdigit() else None) for a in autos}
+    por_proc: dict[str, list] = defaultdict(list)
+    for a in autos:
+        por_proc[a["processo"]].append(a)
+    saida = []
+    for i, (proc, lista) in enumerate(sorted(por_proc.items())):
+        men = mencoes(texto, proc) if proc else {}
+        tem = bool(proc) and (proc in texto.titulos)
+        for a in lista:
+            sit, det = situacao(a, men, idents_gaijul, tem)
+            saida.append({"chave_ai": a["chave_ai"], "auto_id": a["auto_id"], "processo": proc,
+                          "numero_ai": a["numero_ai"], "serie": a["serie"], "origem": a["origem"],
+                          "situacao": sit, "detalhe": det,
+                          "status_arvore": texto.status.get(proc) if proc else None})
+        if progresso and i % 2000 == 0:
+            progresso(i, len(por_proc))
+    return saida
+
+
+def mencoes_do_processo(texto: Texto, processo: str) -> dict:
+    """As menções em JSON simples (para os agentes e para o cartão do painel)."""
+    return {idt: {k: v for k, v in e.items()} for idt, e in mencoes(texto, processo).items()}
