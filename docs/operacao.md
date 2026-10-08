@@ -248,7 +248,47 @@ servidor `conferencia` do `.claude/launch.json`
   - quanto aquele tipo de peça concorda com o GAIJUL;
   - conferência certo/errado/valor correto, salva no navegador e exportada em
     CSV.
-- Gere de novo depois de cada `processar`.
+- **Correções propostas** (de `omnius correcoes`, ver abaixo):
+  - a célula com correção ganha contorno tracejado roxo e uma linha "→ valor
+    proposto"; a chave ganha uma etiqueta (re-chavear, desativar, + termo, série);
+  - o cartão mostra o valor atual riscado, o proposto, a regra, o motivo e o
+    trecho do SEI, com link para o auto de destino;
+  - "Correções: visíveis/ocultas" liga e desliga a sobreposição; o seletor filtra
+    por tipo de ação; ◀ ▶ (ou N e P) pulam entre as linhas com correção.
+- **Navegação:** cursor por teclado (setas, PgUp/PgDn, Home/End, Enter abre o
+  cartão, D pula para a próxima divergência), filtro de colunas pelo nome, ordem
+  (processo, autuado, correções primeiro, mais divergências), "Ir para linha nº",
+  "Exportar lista" (as linhas filtradas, com as correções, em CSV) e link direto
+  para um auto com `#CHAVE` no endereço. `?` mostra os atalhos.
+- Gere de novo depois de cada `processar` e de cada `correcoes`.
+
+## Tratamento: correções do número do auto
+
+`omnius correcoes` (~5 min) cruza número, série e origem dos autos da última foto
+do GAIJUL com a árvore e o texto do SEI. Grava só as correções de firmeza alta em
+`dados/tratamento/correcoes-ai.json` e `.csv`. **Nada é gravado no GAIJUL**: é uma
+proposta local, que o painel mostra por cima das células. As regras estão em
+[`correcoes.py`](../src/omnius/correcoes.py):
+
+- **Termo cadastrado como auto** (auto eletrônico): o código só aparece no SEI como
+  termo (título "Termo de Apreensão X" ou, no texto, sempre depois de "termo de").
+  - Termo já ligado a outro auto do GAIJUL, ou o auto do processo está no GAIJUL:
+    **desativar** (e o termo vai para esse auto, se ainda não estiver lá).
+  - Sem auto no processo: **re-chavear** para um número artificial
+    `INT-SEM-AI-<hash>`, com o termo ancorado nele. É a convenção do GAIJUL para
+    termo sem auto, porque o número do auto é a chave. Os julgamentos seguem com o
+    registro.
+  - Processo com documento de auto sem número legível no título: nada, conferir.
+- **Notificação cadastrada como auto** (papel): o número só aparece como
+  "Notificação:" no formulário de outro auto do GAIJUL no mesmo processo:
+  **desativar**.
+- **Série:** o cabeçalho de uma decisão traz o mesmo número com outra série,
+  nenhuma peça traz a série do GAIJUL e a nova não é de outro auto: **alterar**.
+
+Primeira rodada (foto de 07/10/2026): 456 re-chaveamentos, 8 desativações, 1 termo
+transferido e 4 séries. Ficaram de fora, por exigirem conferência: troca de
+número sugerida pela coleta, confusão O/0 e I/1, série sem cabeçalho e números que
+não aparecem no SEI.
 
 ## Fim da rodada 1 de coleta (2026-10-07)
 

@@ -33,6 +33,7 @@ from . import amostra as amostra_mod
 from . import arvore as arvore_mod
 from . import comparar as comparar_mod
 from . import conferencia as conferencia_mod
+from . import correcoes as correcoes_mod
 from . import documentos as documentos_mod
 from . import avaliacao as avaliacao_mod
 from . import classificar as classificar_mod
@@ -633,6 +634,24 @@ def _processar_um(numero: str, chaves: list[str], dados: str) -> tuple[str, int,
 
 
 @app.command()
+def correcoes() -> None:
+    """Correções de número, série e origem do auto, só as de firmeza alta, em
+    dados/tratamento/correcoes-ai.json (e .csv). Lê a última foto do GAIJUL; nada é
+    gravado no GAIJUL. O painel (omnius visualizar) mostra as correções nas células."""
+    cfg = carregar()
+    foto = max((cfg.dados / "gaijul").glob("autos-*.json"))
+    exportados = json.loads(foto.read_text(encoding="utf-8"))["exportados"]
+    lista = correcoes_mod.analisar(exportados, cfg.dados, cfg.dados / "extracao" / "regex")
+    arquivo = correcoes_mod.gravar(lista, cfg.dados / "tratamento")
+    contagem: dict[tuple, int] = {}
+    for c in lista:
+        contagem[(c["regra"], c["acao"])] = contagem.get((c["regra"], c["acao"]), 0) + 1
+    for (regra, acao), n in sorted(contagem.items()):
+        typer.echo(f"{regra:24} {acao:14} {n:>6}")
+    typer.echo(f"{len(lista)} correções (foto {foto.name}): {arquivo}")
+
+
+@app.command()
 def visualizar(
     atualizar_gaijul: Annotated[bool, typer.Option(help="Tira uma foto nova do GAIJUL mesmo se já houver uma de hoje.")] = False,
 ) -> None:
@@ -661,8 +680,11 @@ def visualizar(
     pastas = {"gabarito": cfg.dados / "gabarito", "claude": cfg.dados / "extracao" / "claude", "haiku": cfg.dados / "extracao" / "haiku",
               "regex": cfg.dados / "extracao" / "regex"}
     anda = visualizar_mod.andamento(cfg.banco, cfg.dados)
+    corr = correcoes_mod.carregar(cfg.dados / "tratamento")
+    if corr:
+        typer.echo(f"{len(corr)} correções locais (dados/tratamento) por cima das células")
     indice, linhas = visualizar_mod.montar({f: p for f, p in pastas.items() if p.exists()},
-                                           conteudo["autos"], g, anda)
+                                           conteudo["autos"], g, anda, corr)
     arquivo = visualizar_mod.gravar(cfg.dados / "visualizacao", indice, linhas,
                                     f"{datetime.now():%d/%m/%Y %H:%M}",
                                     f"{data_foto[3]}/{data_foto[2]}/{data_foto[1]}")

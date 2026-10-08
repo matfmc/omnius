@@ -23,6 +23,9 @@ Encontro com o GAIJUL (cor quando a comparação está ligada):
 Os valores ficam como coletados (literais); a forma padronizada só decide se
 dois valores concordam.
 
+Correções propostas (dados/tratamento, de correcoes.py) aparecem por cima das
+células, com o valor proposto; são só locais, nada vai para o GAIJUL.
+
 A página é estática: `autos.html` + `indice.js` (códigos de cada célula, para
 filtrar e contar) + `partes/NNNN.js` (valores, evidências e GAIJUL de 25 autos
 cada, carregados só quando aparecem na tela).
@@ -340,11 +343,35 @@ def _ler_registros(pastas: dict[str, Path]) -> dict[str, dict[str, dict]]:
     return registros
 
 
+ACAO = {"rechavear": "r", "desativar": "x", "receber_termo": "t", "alterar": "a"}
+
+
+def propostas(lista: list[dict], cols: list[dict]) -> dict:
+    """Correções de um auto (correcoes.analisar) no formato do índice do painel:
+    {"p": {coluna: [proposto, atual]}, "i": [[ação, regra, motivo, destino, sei, título, trecho]]}."""
+    pos = {c["id"]: i for i, c in enumerate(cols)}
+    p, itens = {}, []
+    for c in lista:
+        ev = c.get("evidencia") or {}
+        itens.append([ACAO[c["acao"]], c["regra"], c["motivo"], c.get("destino") or "", ev.get("sei") or "",
+                      ev.get("titulo") or "", re.sub(r"\s+", " ", ev.get("trecho") or "")[:TRECHO_MAX]])
+        for coluna, (de, para) in c["mudancas"].items():
+            campo = coluna.split(".")[-1]
+            p[pos[coluna]] = [_exibir(campo, para) or "(vazio)", _exibir(campo, de) or "(vazio)"]
+        if c["acao"] == "desativar":
+            p[pos["auto.numero_ai"]] = [f"desativar (ver {c.get('destino')})", ""]
+    return {"p": p, "i": itens}
+
+
 def montar(pastas: dict[str, Path], autos_gaijul: list[dict], gaijul: dict[str, dict],
-           anda: dict[str, dict]) -> tuple[dict, list[dict]]:
+           anda: dict[str, dict], correcoes: list[dict] | None = None) -> tuple[dict, list[dict]]:
     """Índice (códigos para filtrar e contar) e as linhas completas, na mesma ordem.
-    autos_gaijul: [{chave_ai, numero}]; gaijul: {chave_ai: auto exportado}."""
+    autos_gaijul: [{chave_ai, numero}]; gaijul: {chave_ai: auto exportado};
+    correcoes: as propostas locais de correcoes.analisar, mostradas por cima das células."""
     registros = _ler_registros(pastas)
+    por_chave: dict[str, list] = {}
+    for c in correcoes or []:
+        por_chave.setdefault(c["chave_ai"], []).append(c)
     processo_de = {a["chave_ai"]: a["numero"] for a in autos_gaijul}
     for chave, regs in registros.items():
         processo_de.setdefault(chave, next(iter(regs.values())).get("processo_pesquisado", ""))
@@ -395,8 +422,11 @@ def montar(pastas: dict[str, Path], autos_gaijul: list[dict], gaijul: dict[str, 
                 celulas[i] = [c[0] if c else "", c[2] if c else "", c[3] if c else [], gexib, regra, par]
         autuado = celulas.get(i_autuado) or ["", "", [], ""]
         obs = [f"{NOME_FONTE[f]}: {r['observacoes']}" for f, r in regs.items() if r.get("observacoes")]
+        corr = por_chave.get(chave)
         indice.append([chave, numero, autuado[0] or autuado[3], cod_etapas, "".join(codigos),
-                       "".join(sorted(f[0] for f in regs)), pares_linha])
+                       "".join(sorted(f[0] for f in regs)), pares_linha,
+                       "".join(sorted({ACAO[c["acao"]] for c in corr})) if corr else "",
+                       propostas(corr, cols) if corr else 0])
         linhas.append({"c": celulas, "obs": obs, "and": dica_etapas, "pecas": (a or {}).get("pecas", [])})
     lista_regras = [None] * len(regras)
     for (i, tipo, nivel), (rid, igual, diverge) in regras.items():
@@ -550,6 +580,34 @@ td.cel{cursor:help}
 #dica .et{display:flex;gap:6px;align-items:center;margin:2px 0}
 #dica .et i{width:18px;height:6px;border-radius:3px;display:inline-block}
 footer{padding:6px 16px;font-size:12px;color:var(--suave);display:flex;gap:10px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--borda);background:var(--painel)}
+/* correções propostas (locais) por cima das células */
+:root{--pr:#8a3ffc;--pr-f:#f3ecff}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--pr:#be95ff;--pr-f:#2a1d45}}
+#tabela td.pr{position:relative;outline:2px dashed var(--pr);outline-offset:-3px}
+#tabela td.pr::after{content:"";position:absolute;top:0;right:0;border-style:solid;border-width:0 10px 10px 0;border-color:transparent var(--pr) transparent transparent}
+td .prv{display:block;font-size:11px;font-weight:600;color:var(--pr);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:240px}
+td .prv::before{content:"→ "}
+td.pr.vz{background:var(--pr-f)}
+.bd{display:inline-block;margin-left:5px;padding:0 5px;border-radius:8px;font-size:10px;font-weight:700;color:#fff;background:var(--pr);vertical-align:1px}
+.bd-x{background:var(--falha)}
+tr.des .chave{text-decoration:line-through;opacity:.7}
+#tabela td.cursor{box-shadow:inset 0 0 0 2px var(--realce)!important}
+#tabela tr.alvo td{animation:pisca 1.2s ease-out}
+@keyframes pisca{from{background:color-mix(in srgb,var(--realce) 35%,transparent)}}
+.ctl.nav{gap:6px}
+.ctl.nav input[type=search]{width:170px}
+.grupo-btn{display:inline-flex}
+.grupo-btn button{border-radius:0}
+.grupo-btn button:first-child{border-radius:6px 0 0 6px}
+.grupo-btn button:last-child{border-radius:0 6px 6px 0;margin-left:-1px}
+#dica .corr{border-left:3px solid var(--pr);padding-left:8px}
+#dica .corr .de{text-decoration:line-through;opacity:.7}
+#ajuda{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;z-index:20}
+#ajuda.aberto{display:flex}
+#ajuda>div{background:var(--painel);color:var(--texto);border-radius:10px;padding:16px 20px;max-width:520px;box-shadow:0 8px 30px rgba(0,0,0,.3)}
+#ajuda table{border-collapse:collapse;font-size:13px}
+#ajuda td{padding:3px 10px 3px 0;vertical-align:top}
+kbd{font:11px ui-monospace,monospace;padding:1px 5px;border:1px solid var(--borda);border-bottom-width:2px;border-radius:4px;background:var(--bg)}
 @media (max-width:760px){.funil{grid-template-columns:repeat(2,1fr)} input[type=search]{width:100%}}
 </style>
 </head>
@@ -579,6 +637,22 @@ footer{padding:6px 16px;font-size:12px;color:var(--suave);display:flex;gap:10px;
       <button id="exportarConf" disabled>Exportar conferência (0)</button>
     </div>
   </div>
+  <div class="ctl nav">
+    <select id="corr" title="Correções propostas (só locais, não aplicadas no GAIJUL)"></select>
+    <button id="verCorr" title="Mostrar ou esconder as correções por cima das células">Correções: visíveis</button>
+    <span class="grupo-btn"><button id="corrAnt" title="Correção anterior (P)">◀</button><button id="corrProx" title="Próxima correção (N)">correção ▶</button></span>
+    <input type="search" id="colBusca" placeholder="Filtrar colunas…" title="Mostra só as colunas cujo nome contém o texto">
+    <select id="ordem" title="Ordem das linhas">
+      <option value="">Ordem: chave</option>
+      <option value="processo">Ordem: processo</option>
+      <option value="autuado">Ordem: autuado</option>
+      <option value="corr">Ordem: correções primeiro</option>
+      <option value="diverge">Ordem: mais divergências</option>
+    </select>
+    <input type="search" id="irLinha" placeholder="Ir para linha nº" style="width:120px" title="Número da linha na lista filtrada">
+    <button id="exportarLista" title="Baixa as linhas filtradas (com as correções propostas) em CSV">Exportar lista</button>
+    <button id="verAtalhos" title="Atalhos de teclado (?)">?</button>
+  </div>
   <div class="funil" id="funil"></div>
   <div id="encontros"></div>
   <div class="linha2">
@@ -590,9 +664,26 @@ footer{padding:6px 16px;font-size:12px;color:var(--suave);display:flex;gap:10px;
 <div id="caixa"><table id="tabela"><thead></thead><tbody></tbody></table></div>
 <footer>
   <span id="resumo"></span>
-  <span>· passe o mouse para ver a origem; clique para fixar a janela (Esc fecha)</span>
+  <span id="posCursor"></span>
+  <span>· passe o mouse para ver a origem; clique para fixar a janela (Esc fecha) · <kbd>?</kbd> atalhos</span>
 </footer>
 <div id="dica"></div>
+<div id="ajuda"><div>
+  <h3 style="margin:0 0 8px">Atalhos</h3>
+  <table>
+    <tr><td><kbd>↑</kbd> <kbd>↓</kbd> <kbd>←</kbd> <kbd>→</kbd></td><td>move o cursor entre as células</td></tr>
+    <tr><td><kbd>Enter</kbd></td><td>abre o cartão da célula do cursor</td></tr>
+    <tr><td><kbd>Esc</kbd></td><td>fecha o cartão ou esta ajuda</td></tr>
+    <tr><td><kbd>PgUp</kbd> <kbd>PgDn</kbd> <kbd>Home</kbd> <kbd>End</kbd></td><td>pula uma tela, o início ou o fim da lista</td></tr>
+    <tr><td><kbd>N</kbd> / <kbd>P</kbd></td><td>próxima / anterior linha com correção proposta</td></tr>
+    <tr><td><kbd>D</kbd></td><td>próxima célula que diverge do GAIJUL na linha (e nas seguintes)</td></tr>
+    <tr><td><kbd>/</kbd></td><td>vai para a busca</td></tr>
+    <tr><td><kbd>C</kbd></td><td>vai para o filtro de colunas</td></tr>
+    <tr><td><kbd>G</kbd></td><td>ir para a linha nº</td></tr>
+    <tr><td><kbd>?</kbd></td><td>esta ajuda</td></tr>
+  </table>
+  <p class="sub" style="margin:10px 0 0">Endereço com <code>#CHAVE</code> (ex.: autos.html#012052-A) abre já buscando o auto. No cartão, “Copiar link” copia esse endereço.</p>
+</div></div>
 <script src="indice.js"></script>
 <script>
 const D = window.OMNIUS, C = D.colunas, L = D.linhas, NC = C.length;
@@ -616,6 +707,12 @@ const grupos = [...new Set(C.map(c => c.grupo))];
 let visiveis = new Set(ler('omnius-painel-grupos', grupos).filter(g => grupos.includes(g)));
 let comparar = ler('omnius-painel-comparar', true);
 let filtroPar = null, filtroLeg = null, filtradas = L, fixada = false, filtroEtapa = null, filtroEnc = null;
+// Correções propostas (dados/tratamento, só locais): l[7] = ações, l[8] = {p: {coluna: [proposto, atual]}, i: itens}.
+let mostrarCorr = ler('omnius-painel-correcoes', true), colFiltro = '', cursor = null;  // cursor: [linha filtrada, posição da coluna; -1 = chave]
+const ACAO = {r: 're-chavear (termo sem auto)', x: 'desativar', t: 'recebe termo', a: 'alterar série'};
+const ACAO_CURTA = {r: 're-chavear', x: 'desativar', t: '+ termo', a: 'série'};
+const prop = (l, i) => mostrarCorr && l[8] ? l[8].p[i] : undefined;
+const ordenar = new Intl.Collator('pt-BR', {sensitivity: 'base'}).compare;
 const iCol = id => C.findIndex(c => c.id === id);
 const iJ1 = iCol('j1.resultado'), iJ2 = iCol('j2.resultado');
 const nivel = (l, i) => l[4][2 * i], enc = (l, i) => l[4][2 * i + 1];
@@ -680,6 +777,20 @@ function desenharLegenda() {
   });
 }
 
+function desenharCorr() {
+  const n = {}; let tot = 0;
+  L.forEach(l => { if (l[7]) { tot++; for (const a of l[7]) n[a] = (n[a] || 0) + 1; } });
+  const sel = document.getElementById('corr'), v = sel.value;
+  sel.innerHTML = `<option value="">Correções: todas as linhas</option><option value="com">Com correção proposta (${fmt(tot)})</option>` +
+    Object.keys(ACAO).filter(a => n[a]).map(a => `<option value="${a}">· ${ACAO[a]} (${fmt(n[a])})</option>`).join('') +
+    '<option value="sem">Sem correção</option>';
+  sel.value = v;
+  const btn = document.getElementById('verCorr');
+  btn.textContent = 'Correções: ' + (mostrarCorr ? 'visíveis' : 'ocultas');
+  btn.classList.toggle('liga', mostrarCorr);
+  ['corr', 'verCorr', 'corrAnt', 'corrProx'].forEach(id => document.getElementById(id).disabled = !tot);
+}
+
 function desenharGrupos() {
   document.getElementById('grupos').innerHTML = grupos.map(g =>
     `<label><input type="checkbox" data-g="${esc(g)}" ${visiveis.has(g) ? 'checked' : ''}> ${esc(g)}</label>`).join('');
@@ -741,6 +852,7 @@ function temCelula(l, [tipo, cod]) {
 function filtrar() {
   const q = document.getElementById('busca').value.trim().toLowerCase();
   const fonte = document.getElementById('fonte').value, f = document.getElementById('filtro').value;
+  const fc = document.getElementById('corr').value;
   filtradas = L.filter(l => {
     if (q && !l.busca.includes(q)) return false;
     const leitura = /[cgh]/.test(l[5]);
@@ -757,8 +869,20 @@ function filtrar() {
     if (filtroEnc && enc(l, filtroEnc[0]) !== filtroEnc[1]) return false;
     if (filtroLeg && !temCelula(l, filtroLeg)) return false;
     if (filtroPar !== null && !(l[6] || []).includes(filtroPar)) return false;
+    if (fc === 'com' && !l[7]) return false;
+    if (fc === 'sem' && l[7]) return false;
+    if (fc.length === 1 && !l[7].includes(fc)) return false;
     return true;
   });
+  const ord = document.getElementById('ordem').value;
+  if (ord === 'processo') filtradas.sort((a, b) => ordenar(a[1], b[1]));
+  else if (ord === 'autuado') filtradas.sort((a, b) => (!a[2]) - (!b[2]) || ordenar(a[2], b[2]));
+  else if (ord === 'corr') filtradas.sort((a, b) => (!a[7]) - (!b[7]));
+  else if (ord === 'diverge') {
+    filtradas.forEach(l => { if (l.nd === undefined) l.nd = (l[4].replace(/.(.)/g, '$1').match(/d/g) || []).length; });
+    filtradas.sort((a, b) => b.nd - a.nd);
+  }
+  cursor = null;
   document.getElementById('caixa').scrollTop = 0; desenharChips(); desenhar();
 }
 
@@ -767,7 +891,8 @@ function filtrar() {
 const ALT = 44, FOLGA = 20;
 let geracao = 0, colsAtuais = [];
 function desenhar() {
-  colsAtuais = C.map((c, i) => [c, i]).filter(([c]) => visiveis.has(c.grupo));
+  colsAtuais = C.map((c, i) => [c, i]).filter(([c]) => visiveis.has(c.grupo) &&
+    (!colFiltro || (c.rotulo + ' ' + c.campo + ' ' + c.grupo).toLowerCase().includes(colFiltro)));
   const porGrupo = [];
   colsAtuais.forEach(([c]) => { const u = porGrupo[porGrupo.length - 1]; u && u[0] === c.grupo ? u[1]++ : porGrupo.push([c.grupo, 1]); });
   document.querySelector('#tabela thead').innerHTML =
@@ -779,23 +904,28 @@ function desenhar() {
 
 function linhaHTML(l, idx) {
   const det = detalhe(l);
-  const tds = colsAtuais.map(([c, i]) => {
-    const n = nivel(l, i), e = enc(l, i), v = det ? det.c[i] : null;
+  const cur = p => cursor && cursor[0] === idx && cursor[1] === p ? ' cursor' : '';
+  const tds = colsAtuais.map(([c, i], p) => {
+    const n = nivel(l, i), e = enc(l, i), v = det ? det.c[i] : null, pr = prop(l, i);
     const icone = n !== '_' ? `<span class="i i-${n}">${ICONE[n]}</span>` : '';
     const txt = k => det ? esc(v ? v[k] : '') : '…';
-    if (!comparar) {
-      if (n === '_') return '<td class="vz"></td>';
-      return `<td class="cel n-${n}" data-l="${idx}" data-i="${i}">${icone}<span class="v">${txt(0)}</span></td>`;
-    }
-    if (n === '_' && e === '_') return '<td class="vz"></td>';
+    const attrs = `data-l="${idx}" data-i="${i}" data-p="${p}"`;
+    const prv = pr ? `<span class="prv">${esc(pr[0])}</span>` : '';
+    const vazio = comparar ? n === '_' && e === '_' : n === '_';
+    if (vazio && !pr) return `<td class="vz${cur(p)}" data-l="${idx}" data-p="${p}"></td>`;
+    if (vazio) return `<td class="cel vz pr${cur(p)}" ${attrs}>${prv}</td>`;
+    if (!comparar)
+      return `<td class="cel n-${n}${pr ? ' pr' : ''}${cur(p)}" ${attrs}>${icone}<span class="v">${txt(0)}</span>${prv}</td>`;
     let corpo;
     if (e === 'g' || e === 'n' || e === 'k') corpo = `<span class="v so">${txt(3)}</span>`;
-    else corpo = `<span class="v">${txt(0)}</span>` + (e === 'd' ? `<span class="gj">${txt(3)}</span>` : '');
+    else corpo = `<span class="v">${txt(0)}</span>` + (e === 'd' && !pr ? `<span class="gj">${txt(3)}</span>` : '');
     const cf = conferidos[l[0] + '|' + C[i].id], mc = cf ? ` conf-${cf.ok ? 'ok' : 'x'}` : '';
-    return `<td class="cel e-${e}${mc}" data-l="${idx}" data-i="${i}">${icone}${corpo}</td>`;
+    return `<td class="cel e-${e}${mc}${pr ? ' pr' : ''}${cur(p)}" ${attrs}>${icone}${corpo}${prv}</td>`;
   }).join('');
   const trilho = l[3].split('').map(s => `<i class="s-${s}"></i>`).join('');
-  return `<tr class="l"><td class="fixa cel" data-l="${idx}" data-i="-1"><span class="chave">${esc(l[0])}</span><span class="trilho">${trilho}</span></td>${tds}</tr>`;
+  const bds = mostrarCorr && l[7] ? [...l[7]].map(a => `<span class="bd${a === 'x' ? ' bd-x' : ''}">${ACAO_CURTA[a]}</span>`).join('') : '';
+  const cls = 'l' + (mostrarCorr && l[7].includes('x') ? ' des' : '') + (alvo === l ? ' alvo' : '');
+  return `<tr class="${cls}"><td class="fixa cel${cur(-1)}" data-l="${idx}" data-i="-1" data-p="-1"><span class="chave">${esc(l[0])}</span>${bds}<span class="trilho">${trilho}</span></td>${tds}</tr>`;
 }
 
 function janela() {
@@ -899,10 +1029,7 @@ function exportarConf() {
     const [chave, col] = k.split('|');
     linhas.push([chave, r.processo, col, r.ok ? 'certo' : 'errado', r.valor, r.coletado, r.gaijul, r.quando]);
   }
-  const csv = linhas.map(l => l.map(x => '"' + String(x ?? '').replace(/"/g, '""') + '"').join(';')).join('\r\n');
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], {type: 'text/csv'}));
-  a.download = 'conferencia-painel.csv'; a.click();
+  baixarCSV(linhas, 'conferencia-painel.csv');
 }
 
 function conteudoDica(td) {
@@ -915,12 +1042,15 @@ function conteudoDica(td) {
       `<div class="f"><b>Andamento da coleta</b>${et}</div>` +
       `<div class="f"><b>Resumo dos campos</b><div>✔ ${cont.a} alta · ● ${cont.m} média · ▲ ${cont.b} baixa · ✖ ${cont.c} conflito</div>` +
       (comparar ? `<div>contra o GAIJUL: ${cont.d} divergem · ${cont.s} completam · ${cont.g} só no GAIJUL</div>` : '') + `</div>` +
+      secaoCorr(l, -1) +
       (det.obs.length ? `<div class="f"><b>Observações da leitura</b>${det.obs.map(o => `<div>${esc(o)}</div>`).join('')}</div>` : '') +
-      `<div class="f"><a href="${pasta(l)}" target="_blank">Abrir os documentos baixados do processo</a></div>`;
+      `<div class="f"><a href="${pasta(l)}" target="_blank">Abrir os documentos baixados do processo</a> · ` +
+      `<a href="#" data-copiar="${esc(l[0])}">Copiar link deste auto</a></div>`;
   }
   const c = C[i], v = det.c[i] || ['', '', [], ''], n = nivel(l, i), e = enc(l, i);
   let h = `<h4>${esc(c.rotulo)} <span class="meta">· ${esc(c.grupo)} · coluna ${esc(c.campo)} do GAIJUL</span></h4>`;
   if (c.ajuda) h += `<div class="meta">${esc(c.ajuda)}</div>`;
+  h += secaoCorr(l, i);
   h += `<div class="f"><b>Valor coletado:</b> ${esc(v[0] || '—')}`;
   if (n !== '_') h += `<div><b class="i-${n}">${ICONE[n]}</b> <b>${NIVEL[n]}</b> — ${EXPLICA_NIVEL[n]}</div>`;
   else h += `<div>A coleta não achou este campo.</div>`;
@@ -961,6 +1091,23 @@ function conteudoDica(td) {
   return h;
 }
 
+function secaoCorr(l, i) {
+  if (!l[8]) return '';
+  const p = i >= 0 ? l[8].p[i] : null;
+  if (i >= 0 && !p) return '';
+  let h = `<div class="f corr"><b>Correção proposta</b> <span class="meta">· firmeza alta · só local, não aplicada no GAIJUL</span>`;
+  const linha = (rot, v) => `<div>${rot}<span class="de">${esc(v[1] || '—')}</span> → <b>${esc(v[0])}</b></div>`;
+  h += p ? linha('', p) : Object.entries(l[8].p).map(([k, v]) => linha(esc(C[k].rotulo) + ': ', v)).join('');
+  for (const [a, regra, motivo, destino, sei, titulo, trecho] of l[8].i) {
+    h += `<div class="fonte"><b>${esc(ACAO[a])}</b> <span class="meta">· regra ${esc(regra)}</span><div>${esc(motivo)}</div>` +
+      `<div class="meta">${sei ? 'documento SEI ' + esc(sei) + ' · ' : ''}${esc(titulo || 'texto das peças do processo')}</div>` +
+      (trecho ? `<div class="t">“${esc(trecho)}”</div>` : '') +
+      (destino && porChave.has(destino) ? `<div><a href="#" data-ir="${esc(destino)}">Ir para ${esc(destino)}</a></div>` : '') + `</div>`;
+  }
+  return h + '</div>';
+}
+const porChave = new Map(L.map(l => [l[0], l]));
+
 const dica = document.getElementById('dica');
 function posicionar(ev) {
   const r = dica.getBoundingClientRect();
@@ -978,12 +1125,23 @@ tbody.addEventListener('mouseover', ev => {
 tbody.addEventListener('mousemove', ev => { if (!fixada && dica.style.display === 'block') posicionar(ev); });
 tbody.addEventListener('mouseout', ev => { if (!fixada && !ev.relatedTarget?.closest?.('td.cel')) dica.style.display = 'none'; });
 tbody.addEventListener('click', ev => {
+  const alguma = ev.target.closest('td[data-p]');
+  if (alguma) moverCursor(+alguma.dataset.l, +alguma.dataset.p, false);
   const td = ev.target.closest('td.cel'); if (!td) return;
   fixada = true; ultimaCelula = td;
   dica.innerHTML = conteudoDica(td); dica.style.display = 'block'; posicionar(ev);
   dica.classList.add('fixa'); ev.stopPropagation();
 });
 dica.addEventListener('click', ev => {
+  const ir = ev.target.closest('a[data-ir]');
+  if (ir) { ev.preventDefault(); soltar(); irPara(ir.dataset.ir); return; }
+  const cp = ev.target.closest('a[data-copiar]');
+  if (cp) {
+    ev.preventDefault();
+    const url = location.href.split('#')[0] + '#' + encodeURIComponent(cp.dataset.copiar);
+    navigator.clipboard?.writeText(url).then(() => { cp.textContent = 'Link copiado'; }, () => prompt('Link deste auto:', url));
+    return;
+  }
   const a = ev.target.closest('a[data-par]');
   if (a) { ev.preventDefault(); filtroPar = +a.dataset.par; soltar(); filtrar(); return; }
   const b = ev.target.closest('button[data-ok]');
@@ -993,7 +1151,106 @@ dica.addEventListener('click', ev => {
 let ultimaCelula = null;
 function soltar() { fixada = false; dica.classList.remove('fixa'); dica.style.display = 'none'; }
 document.addEventListener('click', ev => { if (fixada && !dica.contains(ev.target)) soltar(); });
-document.addEventListener('keydown', ev => { if (ev.key === 'Escape') soltar(); });
+// --- navegação: cursor, atalhos, saltos ---
+let alvo = null;
+function moverCursor(n, p, rolar = true) {
+  if (!filtradas.length) return;
+  n = Math.max(0, Math.min(filtradas.length - 1, n));
+  p = Math.max(-1, Math.min(colsAtuais.length - 1, p));
+  cursor = [n, p];
+  const c = p >= 0 ? colsAtuais[p][0] : null;
+  document.getElementById('posCursor').textContent =
+    `· linha ${fmt(n + 1)} de ${fmt(filtradas.length)}: ${filtradas[n][0]}${c ? ' · ' + c.grupo + ' › ' + c.rotulo : ''}`;
+  if (rolar) {
+    const caixa = document.getElementById('caixa'), cab = document.querySelector('#tabela thead').offsetHeight;
+    const topo = n * ALT, util = caixa.clientHeight - cab;
+    if (topo < caixa.scrollTop || topo + ALT > caixa.scrollTop + util) caixa.scrollTop = Math.max(0, topo - util / 3);
+    const [ini, fim] = janela(); pintar(ini, fim); renderizar();
+  }
+  document.querySelectorAll('#tabela td.cursor').forEach(td => td.classList.remove('cursor'));
+  const td = document.querySelector(`#tabela td[data-l="${n}"][data-p="${p}"]`);
+  if (td) {
+    td.classList.add('cursor');
+    if (rolar) {
+      const caixa = document.getElementById('caixa'), r = td.getBoundingClientRect(), rc = caixa.getBoundingClientRect();
+      const fixa = document.querySelector('#tabela th.fixa').offsetWidth;
+      if (p >= 0 && r.left < rc.left + fixa) caixa.scrollLeft -= rc.left + fixa - r.left + 8;
+      else if (r.right > rc.right) caixa.scrollLeft += r.right - rc.right + 8;
+    }
+  }
+}
+function irPara(chave) {
+  let n = filtradas.findIndex(l => l[0] === chave);
+  if (n < 0) {  // fora do filtro atual: limpa os filtros e busca a chave
+    document.getElementById('busca').value = chave;
+    ['fonte', 'filtro', 'corr'].forEach(id => document.getElementById(id).value = '');
+    filtroPar = filtroLeg = filtroEtapa = filtroEnc = null; desenharFunil(); desenharLegenda(); filtrar();
+    n = filtradas.findIndex(l => l[0] === chave);
+  }
+  if (n >= 0) { alvo = filtradas[n]; moverCursor(n, cursor ? cursor[1] : -1); }
+}
+function linhaRef() { return cursor ? cursor[0] : Math.floor(document.getElementById('caixa').scrollTop / ALT); }
+function saltarCorr(passo) {
+  const tot = filtradas.length, ini = cursor ? cursor[0] : linhaRef() - (passo > 0 ? 1 : 0);
+  for (let k = 1; k <= tot; k++) {
+    const n = ((ini + passo * k) % tot + tot) % tot;
+    if (filtradas[n][7]) {
+      const ps = Object.keys(filtradas[n][8].p).map(Number);
+      const pos = colsAtuais.findIndex(([, i]) => ps.includes(i));
+      alvo = filtradas[n]; moverCursor(n, pos); return;
+    }
+  }
+}
+function saltarDiverge() {
+  if (!comparar) return;
+  const [n0, p0] = cursor || [linhaRef(), -1];
+  for (let n = n0; n < filtradas.length; n++)
+    for (let p = n === n0 ? p0 + 1 : 0; p < colsAtuais.length; p++)
+      if (enc(filtradas[n], colsAtuais[p][1]) === 'd') { moverCursor(n, p); return; }
+}
+function abrirCursor() {
+  const td = document.querySelector('#tabela td.cursor.cel'); if (!td) return;
+  const r = td.getBoundingClientRect();
+  fixada = true; ultimaCelula = td;
+  dica.innerHTML = conteudoDica(td); dica.style.display = 'block'; dica.classList.add('fixa');
+  posicionar({clientX: r.right, clientY: r.top});
+}
+const ajuda = document.getElementById('ajuda');
+ajuda.onclick = () => ajuda.classList.remove('aberto');
+document.getElementById('verAtalhos').onclick = () => ajuda.classList.add('aberto');
+document.addEventListener('keydown', ev => {
+  if (ev.key === 'Escape') { soltar(); ajuda.classList.remove('aberto'); if (ev.target.blur) ev.target.blur(); return; }
+  if (ev.target.closest('input, select, textarea') || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  const [n, p] = cursor || [linhaRef(), -1], tela = Math.max(1, Math.floor(document.getElementById('caixa').clientHeight / ALT) - 2);
+  const acoes = {
+    ArrowDown: () => moverCursor(n + 1, p), ArrowUp: () => moverCursor(n - 1, p),
+    ArrowRight: () => moverCursor(n, p + 1), ArrowLeft: () => moverCursor(n, p - 1),
+    PageDown: () => moverCursor(n + tela, p), PageUp: () => moverCursor(n - tela, p),
+    Home: () => moverCursor(0, p), End: () => moverCursor(filtradas.length - 1, p),
+    Enter: abrirCursor, n: () => saltarCorr(1), p: () => saltarCorr(-1), d: saltarDiverge,
+    '/': () => document.getElementById('busca').focus(), c: () => document.getElementById('colBusca').focus(),
+    g: () => document.getElementById('irLinha').focus(), '?': () => ajuda.classList.add('aberto'),
+  };
+  const f = acoes[ev.key] || acoes[ev.key.toLowerCase()];
+  if (f) { ev.preventDefault(); if (fixada && ev.key !== 'Enter') soltar(); f(); }
+});
+
+function baixarCSV(linhas, nome) {
+  const csv = linhas.map(l => l.map(x => '"' + String(x ?? '').replace(/"/g, '""') + '"').join(';')).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], {type: 'text/csv'}));
+  a.download = nome; a.click();
+}
+function exportarLista() {
+  const linhas = [['linha', 'chave_ai', 'processo', 'autuado', 'correcao', 'motivo', 'coluna', 'atual', 'proposto']];
+  filtradas.forEach((l, n) => {
+    const base = [n + 1, l[0], l[1], l[2], [...(l[7] || '')].map(a => ACAO[a]).join(' + '), l[8] ? l[8].i.map(x => x[2]).join(' | ') : ''];
+    const ps = l[8] ? Object.entries(l[8].p) : [];
+    if (!ps.length) linhas.push([...base, '', '', '']);
+    ps.forEach(([k, v]) => linhas.push([...base, C[k].id, v[1], v[0]]));
+  });
+  baixarCSV(linhas, 'autos-filtrados.csv');
+}
 
 let espera;
 document.getElementById('busca').oninput = () => { clearTimeout(espera); espera = setTimeout(filtrar, 200); };
@@ -1011,8 +1268,27 @@ document.getElementById('verEncontros').onclick = () => {
   caixa.classList.toggle('aberto');
 };
 document.getElementById('exportarConf').onclick = exportarConf;
+document.getElementById('exportarLista').onclick = exportarLista;
+document.getElementById('corr').onchange = filtrar;
+document.getElementById('ordem').onchange = filtrar;
+document.getElementById('verCorr').onclick = () => {
+  mostrarCorr = !mostrarCorr; guardar('omnius-painel-correcoes', mostrarCorr); desenharCorr(); renderizar();
+};
+document.getElementById('corrProx').onclick = () => saltarCorr(1);
+document.getElementById('corrAnt').onclick = () => saltarCorr(-1);
+document.getElementById('colBusca').oninput = ev => {
+  clearTimeout(espera); espera = setTimeout(() => { colFiltro = ev.target.value.trim().toLowerCase(); cursor = null; desenhar(); }, 150);
+};
+document.getElementById('irLinha').onkeydown = ev => {
+  if (ev.key === 'Enter') { const n = parseInt(ev.target.value, 10); if (n > 0) { moverCursor(n - 1, cursor ? cursor[1] : -1); ev.target.blur(); } }
+};
+function pelaUrl() {
+  const chave = decodeURIComponent(location.hash.slice(1));
+  if (chave && porChave.has(chave)) irPara(chave);
+}
+window.addEventListener('hashchange', pelaUrl);
 atualizarConf();
-desenharFunil(); desenharLegenda(); desenharGrupos(); filtrar();
+desenharFunil(); desenharLegenda(); desenharGrupos(); desenharCorr(); filtrar(); pelaUrl();
 </script>
 </body>
 </html>

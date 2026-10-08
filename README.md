@@ -69,6 +69,7 @@ uv run omnius --help
 | `visualizar` | Painel `dados/visualizacao/autos.html`: uma linha por auto do GAIJUL, andamento da coleta, confiança de cada valor e comparação com o GAIJUL (só leitura) |
 | `metas` | Placar de completude e confiança alta por campo, com o histórico das rodadas |
 | `comparar` / `conferencia` | Comparação com o GAIJUL e página de conferência |
+| `correcoes` | Correções locais de número, série e origem do auto (firmeza alta), mostradas no painel; nada vai para o GAIJUL |
 
 ## Testes
 
