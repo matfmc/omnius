@@ -317,17 +317,44 @@ def consolidar(leituras: dict[str, dict[str, dict]], autos: dict[str, dict]) -> 
     return saida
 
 
+def final(leituras: dict[str, dict], auto: dict | None) -> dict:
+    """Decisão final de uma chave com a revisão Opus (fonte "rev") e as leituras anteriores.
+
+    aceita          a revisão concorda com pelo menos uma leitura independente
+    confirmado      idem, para manter
+    aceita_revisao  só a revisão sustenta, com confiança alta (a lista de aprovação separa)
+    pendente        revisão indeterminada ou fraca: vai para o servidor ambiental
+    """
+    lidas = {f: _pela_regra(d, auto) for f, d in leituras.items()}
+    rev = lidas.get("rev")
+    if rev is None:
+        return {"estado": "pendente", "decisao": None, "leituras": lidas}
+    outras = [d for f, d in lidas.items() if f != "rev"]
+    if rev.get("decisao") == "indeterminado" or _CONF.get(rev.get("confianca"), 0) == 0:
+        estado = "pendente"
+    elif any(concordam(rev, o) for o in outras):
+        estado = "confirmado" if rev["decisao"] == "manter" else "aceita"
+    elif rev.get("confianca") == "alta":
+        estado = "confirmado" if rev["decisao"] == "manter" else "aceita_revisao"
+    else:
+        estado = "pendente"
+    return {"estado": estado, "decisao": rev.get("decisao") if estado != "pendente" else None,
+            "leituras": {"rev": rev, **{f: d for f, d in lidas.items() if f != "rev"}}}
+
+
 def correcao(item: dict, autos: dict[str, dict]) -> list[dict]:
     """Correções no formato do painel (correcoes.analisar) para uma decisão aceita."""
-    if item["estado"] != "aceita":
+    if item["estado"] not in ("aceita", "aceita_revisao", "confirmado"):
         return []
     d = next(iter(item["leituras"].values()))
+    if item["estado"] == "confirmado" and not d.get("numero_impresso"):
+        return []
     c, a = item["chave_ai"], autos[item["chave_ai"]]
     ev = next((e for x in item["leituras"].values() for e in x.get("evidencias") or [] if e.get("trecho")), {})
     base = {"chave_ai": c, "processo": a["processo"], "regra": "chave_lote1",
             "motivo": d.get("justificativa") or d.get("observacao") or "",
             "evidencia": {"sei": ev.get("sei") or "", "titulo": ev.get("titulo") or "", "trecho": ev.get("trecho") or ""},
-            "fontes": sorted(item["leituras"])}
+            "fontes": sorted(item["leituras"]), "estado": item["estado"]}
     dec = d["decisao"]
     if dec == "duplicata" and d.get("registro_que_fica") not in autos:
         dec, d = "corrigir_numero", {**d, "numero_correto": d.get("numero_correto") or d.get("registro_que_fica")}
