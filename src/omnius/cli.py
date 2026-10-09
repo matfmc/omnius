@@ -35,6 +35,7 @@ from . import comparar as comparar_mod
 from . import conferencia as conferencia_mod
 from . import correcoes as correcoes_mod
 from . import documentos as documentos_mod
+from . import etl_valores as etl_mod
 from . import avaliacao as avaliacao_mod
 from . import classificar as classificar_mod
 from . import gaijul, relatorio
@@ -701,6 +702,29 @@ def visualizar(
     tamanho = sum(f.stat().st_size for f in arquivo.parent.rglob("*") if f.is_file()) / 1e6
     typer.echo(f"{len(indice['linhas']):,} autos · encontros: {resumo} · {tamanho:.0f} MB: {arquivo}"
                .replace(",", "."))
+
+
+@app.command("exportar-etl")
+def exportar_etl(
+    pasta: Annotated[Optional[Path], typer.Option(help="Destino (padrão: gaijul-arquivo/AAAA-MM-DD-omnius-etl-valores).")] = None,
+) -> None:
+    """Valores coletados para o ETL do GAIJUL: os que completam (GAIJUL vazio; confiança alta
+    ou média) e os que corrigem (divergem; confiança alta), da última foto do GAIJUL. Fica fora
+    do git: carga e ETL do GAIJUL vão para o gaijul-arquivo. Nada é gravado no GAIJUL."""
+    cfg = carregar()
+    foto = max((cfg.dados / "gaijul").glob("autos-*.json"))
+    g = {a["chave_ai"]: a for a in json.loads(foto.read_text(encoding="utf-8"))["exportados"]}
+    pastas = {"gabarito": cfg.dados / "gabarito", "claude": cfg.dados / "extracao" / "claude",
+              "haiku": cfg.dados / "extracao" / "haiku", "regex": cfg.dados / "extracao" / "regex"}
+    ops = cfg.dados / "tratamento" / "chave" / "fechamento" / "operacoes.json"
+    renomear = visualizar_mod.renomeios(json.loads(ops.read_text(encoding="utf-8")), g) if ops.exists() else {}
+    linhas = etl_mod.exportar({f: p for f, p in pastas.items() if p.exists()}, g, renomear)
+    d = re.search(r"(\d{4})(\d{2})(\d{2})", foto.stem)
+    destino = pasta or Path(r"C:\Users\matfm\ICMBio\gaijul-arquivo") / f"{datetime.now():%Y-%m-%d}-omnius-etl-valores"
+    resumo = etl_mod.gravar(linhas, destino, f"{d[3]}/{d[2]}/{d[1]}")
+    for k, v in list(resumo["por_campo"].items())[:30]:
+        typer.echo(f"{v:>7}  {k}")
+    typer.echo(f"{resumo['total']:,} valores ({resumo['por_tipo']}), foto {foto.name}: {destino}".replace(",", "."))
 
 
 @app.command()
