@@ -1,7 +1,7 @@
 # Reconhecimento do SEI do ICMBio
 
 Mapa de como o Omnius chega aos dados em `sei.icmbio.gov.br`, levantado em
-06/10/2026 com um usuário da unidade EJUNI. Os exemplos usam números fictícios:
+06/10/2026 com um usuário na unidade EJUNI (antes da regra de só usar a CIAM). Os exemplos usam números fictícios:
 nada aqui identifica processo, autuado ou servidor.
 
 ## Conclusão
@@ -19,9 +19,12 @@ processo num array JavaScript fácil de ler por expressão regular.
   `infra_unidade_atual` e `infra_hash`. O hash é calculado pelo servidor, então
   não se monta URL na mão: o crawler sempre segue os links que as páginas devolvem.
   Ao refazer o login, recomeça do processo atual.
-- **Unidade:** a coleta roda na **EJUNI**. Para trocar, `GET acao=infra_trocar_unidade`
-  (link `#lnkInfraUnidade` do topo) e `POST` no formulário `frmInfraSelecaoUnidade`
-  com `selInfraUnidades=<id da unidade>`. A tabela da tela traz sigla e id.
+- **Unidade:** a coleta roda **só na CIAM**. Abrir um auto (`procedimento_trabalhar`)
+  dispara para a unidade atual o alerta de que alguém abriu o processo, então
+  nenhuma outra unidade é usada (ver o aviso no README). O login cai na unidade
+  padrão do usuário; antes de qualquer pesquisa o cliente troca para a CIAM com
+  `GET acao=infra_trocar_unidade` (link `#lnkInfraUnidade` do topo) e `POST` no
+  formulário `frmInfraSelecaoUnidade` com `selInfraUnidades=<id da unidade>`.
 - **Codificação:** as páginas vêm em ISO-8859-1.
 
 ## Caminho de um processo

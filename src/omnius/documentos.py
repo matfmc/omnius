@@ -160,44 +160,28 @@ def _baixar(cliente: ClienteSEI, a: Arquivo, link: str, pasta: Path, limite: int
 
 
 def baixar_processo(cliente: ClienteSEI, numero: str, pasta: Path,
-                    unidades_extra: list[str] | None = None,
                     com_digitalizacao: bool = True, limite: int | None = None) -> list[Arquivo]:
-    """Baixa os documentos selecionados na unidade atual. Os que vierem restritos
-    são tentados nas `unidades_extra`, em ordem: o documento restrito só abre nas
-    unidades por onde o processo passou. No fim, volta à unidade de origem."""
+    """Baixa os documentos selecionados, só na CIAM (sei.UNIDADE_PERMITIDA). O que
+    vier restrito fica `restrito`: não se tenta outra unidade, porque abrir o auto
+    lá dispara o alerta de abertura para aquela unidade."""
     arv = cliente.abrir_processo(numero)
     if arv is None:
         raise LookupError("processo não encontrado na pesquisa")
     pasta.mkdir(parents=True, exist_ok=True)
     arquivos = selecionar(arv, com_digitalizacao)
-    origem = cliente.unidade_atual
-
-    def tentar(nos: dict, unidade: str) -> None:
-        for a in arquivos:
-            if not a.selecionado or a.status not in (None, "restrito"):
-                continue
-            no = nos.get(a.id_documento)
-            if no is None or not no.acessivel:
-                a.status = "restrito"
-                continue
-            if not no.src:
-                a.status, a.erro = "erro", "documento sem link de conteúdo"
-                continue
-            a.unidade = unidade
-            _baixar(cliente, a, no.src, pasta, limite)
-
-    tentar({d.id: d for d in arv.documentos}, origem)
-    try:
-        for unidade in unidades_extra or []:
-            if not any(a.status == "restrito" for a in arquivos):
-                break
-            cliente.trocar_unidade(unidade)
-            outra = cliente.abrir_processo(numero)
-            if outra is not None:
-                tentar({d.id: d for d in outra.documentos}, unidade)
-    finally:
-        if cliente.unidade_atual != origem:
-            cliente.trocar_unidade(origem)
+    nos = {d.id: d for d in arv.documentos}
+    for a in arquivos:
+        if not a.selecionado:
+            continue
+        no = nos.get(a.id_documento)
+        if no is None or not no.acessivel:
+            a.status = "restrito"
+            continue
+        if not no.src:
+            a.status, a.erro = "erro", "documento sem link de conteúdo"
+            continue
+        a.unidade = cliente.unidade_atual
+        _baixar(cliente, a, no.src, pasta, limite)
 
     indice = {"processo": numero, "protocolo_sei": arv.raiz.titulo,
               "documentos": [asdict(a) for a in arquivos]}

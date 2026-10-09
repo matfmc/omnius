@@ -20,6 +20,11 @@ LOGIN = "/sip/login.php?sigla_orgao_sistema=ICMBio&sigla_sistema=SEI&infra_url=L
 CODIFICACAO = "iso-8859-1"
 AGENTE = "Omnius/0.1 (coleta autorizada pela TI do ICMBio)"
 TENTATIVAS = 4
+# REGRA FIXA: o Omnius só opera na CIAM. Abrir um auto no SEI dispara para a
+# unidade o alerta de que alguém abriu o processo; em qualquer outra unidade isso
+# expõe a coleta a quem não deve. Não vem do .env e não tem exceção: nenhum
+# processo é aberto nem documento baixado fora da CIAM.
+UNIDADE_PERMITIDA = "CIAM"
 
 
 class ErroSEI(Exception):
@@ -142,7 +147,7 @@ class ClienteSEI:
         self._ler_topo(texto)
         if not self.acao_pesquisa:
             raise ErroSEI("login aceito, mas a tela inicial do SEI não tem a pesquisa rápida")
-        self.trocar_unidade(self.cfg.sei_unidade)
+        self.trocar_unidade(UNIDADE_PERMITIDA)
 
     def _ler_topo(self, texto: str) -> None:
         """Guarda os links da barra do topo: pesquisa rápida e troca de unidade."""
@@ -158,7 +163,15 @@ class ClienteSEI:
             if m:
                 self.link_unidade = arvore.link(m[1])
 
+    def _exigir_unidade_permitida(self) -> None:
+        """Trava de toda ação sobre processo: só na CIAM (ver UNIDADE_PERMITIDA)."""
+        if self.unidade_atual != UNIDADE_PERMITIDA:
+            raise ErroSEI(f"bloqueado: a unidade atual é {self.unidade_atual}; o Omnius só "
+                          f"opera na {UNIDADE_PERMITIDA}")
+
     def trocar_unidade(self, sigla: str) -> None:
+        if sigla != UNIDADE_PERMITIDA:
+            raise ErroSEI(f"bloqueado: troca para {sigla}; o Omnius só opera na {UNIDADE_PERMITIDA}")
         if self.unidade_atual == sigla:
             return
         if not self.link_unidade:
@@ -185,6 +198,7 @@ class ClienteSEI:
 
     def baixar(self, link: str) -> httpx.Response:
         """Conteúdo de um documento (o `src` do nó da árvore)."""
+        self._exigir_unidade_permitida()
         resposta, _ = self._pedir(link)
         return resposta
 
@@ -192,6 +206,7 @@ class ClienteSEI:
         """Baixa o documento só se couber no limite de bytes. Devolve (content-type,
         conteúdo, tamanho); conteúdo vazio quando passou do limite (o tamanho vem do
         cabeçalho ou do que já tinha chegado)."""
+        self._exigir_unidade_permitida()
         url = urljoin(self.base, link)
         if self.pausa:
             time.sleep(self.pausa)
@@ -218,6 +233,7 @@ class ClienteSEI:
         """Árvore completa do processo, ou None se a pesquisa não o encontrou."""
         if not self.acao_pesquisa:
             raise SessaoExpirada("sem sessão: faça o login antes")
+        self._exigir_unidade_permitida()
         _, texto = self._pedir(self.acao_pesquisa, {"txtPesquisaRapida": formatar_processo(numero)})
         quadro = HTMLParser(texto).css_first("#ifrArvore")
         if quadro is None or not quadro.attributes.get("src"):

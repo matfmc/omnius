@@ -305,8 +305,8 @@ def documentos(
         banco.fechar()
         return
 
-    # Como em `arvore`: uma sessão do SEI por trabalhador (cada uma troca de unidade
-    # por conta própria), banco e log só na thread principal.
+    # Como em `arvore`: uma sessão do SEI por trabalhador, banco e log só na thread
+    # principal.
     local = threading.local()
     clientes: list[ClienteSEI] = []
     trava = threading.Lock()
@@ -322,7 +322,7 @@ def documentos(
                 cliente.login()
                 local.cliente = cliente
             pasta = cfg.dados / "documentos" / num
-            args = (cliente, num, pasta, cfg.sei_unidades_extra, not sem_digitalizacao,
+            args = (cliente, num, pasta, not sem_digitalizacao,
                     int(limite_mb * 2**20) or None)
             try:
                 arquivos = documentos_mod.baixar_processo(*args)

@@ -4,6 +4,14 @@ Crawler e scraper de dados do SEI (Sistema Eletrônico de Informações) do ICMB
 navega pelos processos e documentos e extrai os dados para uso em análises e
 em outros sistemas do ICMBio.
 
+> [!CAUTION]
+> **Só a unidade CIAM, sem exceção.** Abrir um auto no SEI dispara para a unidade
+> o alerta de que alguém abriu o processo. O Omnius nunca abre processo nem baixa
+> documento em outra unidade: a sigla é fixa no código (`UNIDADE_PERMITIDA` em
+> [`src/omnius/sei.py`](src/omnius/sei.py)), a troca para outra unidade é
+> recusada e o `.env` que pedir outra para a execução. Documento restrito na CIAM
+> fica `restrito`; não se tenta outra unidade para abri-lo.
+
 ## Situação
 
 Primeira etapa: para cada processo dos autos do GAIJUL, pesquisar no SEI e gravar
@@ -32,7 +40,7 @@ sai do Postgres local do GAIJUL (`GAIJUL_DATABASE_URL`, só leitura).
 ## Uso
 
 ```powershell
-uv run omnius login                         # testa o login e a troca para a EJUNI
+uv run omnius login                         # testa o login e a troca para a CIAM
 uv run omnius arvore --limite 200 --aleatorio
 uv run omnius arvore --numero 02127.003124/2024-21
 uv run omnius arvore --refazer erro         # tenta de novo os que deram erro
@@ -63,8 +71,8 @@ porque os dados são do processo). As respostas ficam no navegador; o botão
   As regras de preenchimento estão em [`docs/gabarito.md`](docs/gabarito.md).
 - **Documentos baixados:** ficam em `dados/documentos/<processo>/`, com o original,
   o `.txt` e um `indice.json` da árvore.
-- **Acesso restrito:** documento que a unidade não pode abrir fica com status
-  `restrito`.
+- **Acesso restrito:** documento que a CIAM não pode abrir fica com status
+  `restrito`. Não se tenta outra unidade.
 - **OCR:** precisa do Docker e da imagem `jbarlow83/ocrmypdf`.
 
 - A coleta retoma de onde parou: o estado fica em `dados/omnius.sqlite3`, e só os
