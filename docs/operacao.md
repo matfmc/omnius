@@ -291,6 +291,35 @@ diferente, reunindo 667 termos), 8 desativações, 1 termo transferido e 4 séri
 número sugerida pela coleta, confusão O/0 e I/1, série sem cabeçalho e números que
 não aparecem no SEI.
 
+## Lote 1 da rodada 2: chave do auto (2026-10-08)
+
+Número e série são a chave do GAIJUL. Fluxo (código em
+[`chave.py`](../src/omnius/chave.py), [`leitura_chave.py`](../src/omnius/leitura_chave.py),
+[`carga_chave.py`](../src/omnius/carga_chave.py) e
+[`scripts/fechar_chave.py`](../scripts/fechar_chave.py)):
+
+1. **Dossiê** de todos os autos ativos (árvore + texto do SEI): 76% confirmados;
+   1.526 processos suspeitos viram casos em `dados/tratamento/chave/casos/`, com as
+   imagens dos autos e termos já extraídas.
+2. **Leituras** ([`leitura-chave.md`](leitura-chave.md)): agentes Opus (288
+   processos), Haiku 5.5 pela Batches API (todos) e revisão
+   ([`revisao-chave.md`](revisao-chave.md)) pelo Opus na API (276) e por agentes
+   Haiku (773 prioritários).
+3. **Regra da chave** (decisão de 08/10): fica o ID que o GAIJUL tem (AI-e); só
+   erro de digitação e duplicata mudam a chave; o número impresso vai para a
+   observação.
+4. **Travas**: duas leituras concordando; impresso que é só outra grafia vai para
+   conferência; duplicata entre códigos distintos e processo errado ficam fora da
+   carga.
+5. **Carga**: migração `db/66_chave_auto_omnius.sql` do GAIJUL, ensaiada numa
+   cópia e aplicada no banco local em 08/10/2026: 207 desativados (77 julgamentos
+   transferidos), 206 números/séries corrigidos, 375 `INT-SEM-AI`, 416 termos, 50
+   anotações. Produção pendente.
+
+Saídas em `dados/tratamento/chave/fechamento/`: `aprovacao.csv`,
+`pendencias-chave.csv` (550 para o servidor ambiental), `autos-novos-sei.csv`
+(181 autos citados no SEI que faltam no GAIJUL) e `quadro.json`.
+
 ## Fim da rodada 1 de coleta (2026-10-07)
 
 | Placar (`metas.csv`) | Completude | Confiança alta |
