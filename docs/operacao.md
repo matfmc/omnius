@@ -311,10 +311,12 @@ Número e série são a chave do GAIJUL. Fluxo (código em
 4. **Travas**: duas leituras concordando; impresso que é só outra grafia vai para
    conferência; duplicata entre códigos distintos e processo errado ficam fora da
    carga.
-5. **Carga**: migração `db/66_chave_auto_omnius.sql` do GAIJUL, ensaiada numa
-   cópia e aplicada no banco local em 08/10/2026: 207 desativados (77 julgamentos
-   transferidos), 206 números/séries corrigidos, 375 `INT-SEM-AI`, 416 termos, 50
-   anotações. Produção pendente.
+5. **Carga**: SQL de carga ensaiado numa cópia do banco local (207 desativados,
+   77 julgamentos transferidos, 206 números/séries corrigidos, 375 `INT-SEM-AI`,
+   416 termos, 50 anotações) e **não aplicado**. Carga e correção de dados do
+   GAIJUL ficam fora do git, no `gaijul-arquivo`
+   (`2026-10-08-omnius-chave/carga_chave_auto_omnius.sql`), não em `db/`, que só
+   guarda migração de esquema; o SQL traz dado pessoal.
 
 Saídas em `dados/tratamento/chave/fechamento/`: `aprovacao.csv`,
 `pendencias-chave.csv` (550 para o servidor ambiental), `autos-novos-sei.csv`
