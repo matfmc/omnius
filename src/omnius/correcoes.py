@@ -309,5 +309,9 @@ def gravar(correcoes: list[dict], pasta: Path) -> Path:
 
 
 def carregar(pasta: Path) -> list[dict]:
-    arquivo = pasta / "correcoes-ai.json"
-    return json.loads(arquivo.read_text(encoding="utf-8")) if arquivo.exists() else []
+    """Correções locais: as do tratamento da chave (correcoes-chave.json, lote 1) valem por cima
+    das antigas (correcoes-ai.json) para o mesmo auto."""
+    ler = lambda nome: json.loads((pasta / nome).read_text(encoding="utf-8")) if (pasta / nome).exists() else []
+    chave = ler("correcoes-chave.json")
+    cobertos = {c["chave_ai"] for c in chave}
+    return chave + [c for c in ler("correcoes-ai.json") if c["chave_ai"] not in cobertos]

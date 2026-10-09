@@ -343,7 +343,8 @@ def _ler_registros(pastas: dict[str, Path]) -> dict[str, dict[str, dict]]:
     return registros
 
 
-ACAO = {"rechavear": "r", "desativar": "x", "receber_termo": "t", "alterar": "a"}
+ACAO = {"rechavear": "r", "desativar": "x", "receber_termo": "t", "alterar": "a", "numero": "n",
+        "anotar": "o", "processo": "p"}
 
 
 def propostas(lista: list[dict], cols: list[dict]) -> dict:
@@ -709,8 +710,8 @@ let comparar = ler('omnius-painel-comparar', true);
 let filtroPar = null, filtroLeg = null, filtradas = L, fixada = false, filtroEtapa = null, filtroEnc = null;
 // Correções propostas (dados/tratamento, só locais): l[7] = ações, l[8] = {p: {coluna: [proposto, atual]}, i: itens}.
 let mostrarCorr = ler('omnius-painel-correcoes', true), colFiltro = '', cursor = null;  // cursor: [linha filtrada, posição da coluna; -1 = chave]
-const ACAO = {r: 're-chavear (termo sem auto)', x: 'desativar', t: 'recebe termo', a: 'alterar série'};
-const ACAO_CURTA = {r: 're-chavear', x: 'desativar', t: '+ termo', a: 'série'};
+const ACAO = {r: 're-chavear (termo sem auto)', x: 'desativar', t: 'recebe termo', a: 'alterar série', n: 'corrigir número', o: 'anotar número impresso', p: 'processo errado (conferir)'};
+const ACAO_CURTA = {r: 're-chavear', x: 'desativar', t: '+ termo', a: 'série', n: 'número', o: 'anotar', p: 'processo'};
 const prop = (l, i) => mostrarCorr && l[8] ? l[8].p[i] : undefined;
 const ordenar = new Intl.Collator('pt-BR', {sensitivity: 'base'}).compare;
 const iCol = id => C.findIndex(c => c.id === id);
