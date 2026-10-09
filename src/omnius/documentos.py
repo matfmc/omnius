@@ -6,7 +6,7 @@ os volumes digitalizados, qualquer que seja o título que receberam.
 
 Cada processo vira uma pasta em dados/documentos/<processo>/ com o arquivo
 original, o texto (.txt) e um indice.json que lista a árvore inteira e o que foi
-baixado. É o pacote que o gabarito e a extração leem.
+baixado. É a saída da coleta, que o tratamento lê.
 """
 from __future__ import annotations
 

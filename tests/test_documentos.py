@@ -1,5 +1,4 @@
-"""Seleção de documentos e sorteio da amostra, com dados fictícios."""
-from omnius.amostra import VARIOS_AUTOS, InfoArvore, sortear
+"""Seleção de documentos, com dados fictícios."""
 from omnius.arvore import Arvore, No
 from omnius.documentos import numero_sei, selecionar, texto_html
 
@@ -39,28 +38,3 @@ def test_texto_html_tira_script_e_espacos():
     html = "<html><body><script>x=1</script><p>Decido  pela\xa0homologação</p><p> </p><p>R$ 5.000,00</p></body></html>"
     assert texto_html(html) == "Decido pela homologação\nR$ 5.000,00"
 
-
-def auto(chave, numero, **kw):
-    base = {"auto_id": int(chave[1:]), "chave_ai": chave, "numero": numero, "ano": 2020,
-            "embargo": False, "prescrito": False, "tem_1a": False, "tem_2a": False,
-            "autos_no_processo": 1}
-    return base | kw
-
-
-def test_sortear_respeita_estratos_e_e_reprodutivel():
-    autos = [auto(f"A{i}", f"P{i}", tem_1a=True) for i in range(40)]
-    autos += [auto("A90", "P90", autos_no_processo=2), auto("A91", "P90", autos_no_processo=2)]
-    autos += [auto(f"A{i}", f"P{i}", tem_2a=True) for i in range(100, 110)]
-    arvores = {f"P{i}": InfoArvore(categorias={"julgamento_1a"}) for i in range(40)}
-    arvores["P5"] = InfoArvore(categorias={"digitalizacao"})
-
-    um = sortear(autos, arvores)
-    assert sortear(autos, arvores) == um
-    estratos = [l["estrato"] for l in um]
-    assert estratos.count(VARIOS_AUTOS) == 2
-    assert estratos.count("segunda_instancia") == 6
-    assert estratos.count("papel_digitalizado") == 1
-    assert estratos.count("digital_com_1a_gaijul") == 10
-    # Um processo só aparece uma vez, fora o estrato de vários autos.
-    numeros = [l["numero"] for l in um if l["estrato"] != VARIOS_AUTOS]
-    assert len(numeros) == len(set(numeros))
