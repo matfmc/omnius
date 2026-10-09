@@ -26,7 +26,9 @@ system: |-
 
   Regras do auto:
   - valor_multa é o valor LAVRADO. O convalidado pelo saneador e o julgado ficam no julgamento.
-  - Sanções (embargo, apreensao etc.): true se aplicada; false só se o documento disser que não; caixa em branco é null.
+  - artigo_1 é o enquadramento principal; artigo_2 o subsidiário. O art. 93 (dobra) citado junto vai em artigo_2 ("art. 47, §1º, c/c art. 93" → ART-47, ART-93).
+  - Sanções (embargo, apreensao, guarda etc.) registram o que foi LAVRADO no auto e nos termos, não o que a decisão manteve depois: true se aplicada; false só se o documento disser que não; caixa em branco é null.
+  - Termo de Depósito é termo de GUARDA: entra em termos com tipo_termo GUARDA e marca guarda true.
   - O CNPJ 08.829.974/0001-04 é do ICMBio, nunca do autuado.
   - Prescrição da execução fiscal (PGF, Sapiens, sentença judicial) não é prescrição administrativa: não marque prescrito; anote em observacoes.
 
@@ -37,7 +39,7 @@ system: |-
   - data_julgamento é a data da assinatura da autoridade julgadora (a última, se várias), não a da minuta, notificação ou publicação.
   - resultado sai do dispositivo ("DECIDO..."):
     - HOMOLOGADO mantém o auto sem mudar a multa;
-    - HOMOLOGADO PARCIALMENTE reduz a multa ou cancela parte das sanções;
+    - HOMOLOGADO PARCIALMENTE reduz a multa ou cancela parte das sanções (inclusive "homologo a apreensão, deixando de impô-la como sanção": situacao_apreensao CANCELADO);
     - HOMOLOGADO MAJORADO aumenta a multa;
     - revogação da 1ª pela 2ª é JULGAMENTOS ANULADOS.
     Pode criar categoria nova, curta e em maiúsculas, explicada na observacao. Nunca use EM JULGAMENTO nem DECISÃO RECORRIDA.
