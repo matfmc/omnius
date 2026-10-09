@@ -295,16 +295,20 @@ def documentos(
     inicio = ultimo_resumo = time.monotonic()
     total: dict[str, int] = {}
     erros = 0
+    soma_ms = 0
     executor = ThreadPoolExecutor(max_workers=paralelo)
     futuros = [executor.submit(baixar, n) for n in alvos]
     try:
         for i, fut in enumerate(as_completed(futuros), 1):
             num, arquivos, erro, ms = fut.result()
+            soma_ms += ms
             if i == len(alvos) or time.monotonic() - ultimo_resumo >= 20:
                 taxa = i / (time.monotonic() - inicio)
                 falta = (len(alvos) - i) / taxa if taxa else 0
                 docs = ", ".join(f"{k} {v:,}" for k, v in sorted(total.items(), key=lambda x: -x[1]))
+                # Médio por processo numa sessão, e o efetivo com todas em paralelo.
                 typer.echo(f"── {i:,}/{len(alvos):,} processos ({100 * i / len(alvos):.1f}%) · {taxa:.1f} proc/s · "
+                           f"médio {soma_ms / i / 1000:.1f} s/proc por sessão, {1 / taxa:.2f} s/proc no total · "
                            f"documentos: {docs} · erros {erros} · faltam ~{_duracao(falta)} "
                            f"(termina por volta de {datetime.now() + timedelta(seconds=falta):%H:%M}) ──"
                            .replace(",", "."))
