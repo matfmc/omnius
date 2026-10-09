@@ -683,8 +683,12 @@ def visualizar(
     corr = correcoes_mod.carregar(cfg.dados / "tratamento")
     if corr:
         typer.echo(f"{len(corr)} correções locais (dados/tratamento) por cima das células")
+    ops = cfg.dados / "tratamento" / "chave" / "fechamento" / "operacoes.json"
+    renomear = visualizar_mod.renomeios(json.loads(ops.read_text(encoding="utf-8")), g) if ops.exists() else {}
+    if renomear:
+        typer.echo(f"{len(renomear)} chaves antigas da coleta seguem a chave corrigida no GAIJUL")
     indice, linhas = visualizar_mod.montar({f: p for f, p in pastas.items() if p.exists()},
-                                           conteudo["autos"], g, anda, corr)
+                                           conteudo["autos"], g, anda, corr, renomear)
     arquivo = visualizar_mod.gravar(cfg.dados / "visualizacao", indice, linhas,
                                     f"{datetime.now():%d/%m/%Y %H:%M}",
                                     f"{data_foto[3]}/{data_foto[2]}/{data_foto[1]}")

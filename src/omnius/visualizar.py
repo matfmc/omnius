@@ -364,12 +364,40 @@ def propostas(lista: list[dict], cols: list[dict]) -> dict:
     return {"p": p, "i": itens}
 
 
+def renomeios(operacoes: list[dict], gaijul: dict[str, dict]) -> dict[str, str]:
+    """{chave antiga: chave atual} das operações da carga da chave já aplicadas no GAIJUL da foto.
+    A chave atual vem da foto pelo auto_id (renomeio) ou pelo registro que ficou (desativado)."""
+    por_id = {a["auto_id"]: c for c, a in gaijul.items() if a.get("auto_id") is not None}
+    mapa = {}
+    for o in operacoes:
+        antiga = o["chave_atual"]
+        if o["acao"] in ("numero", "serie", "rechavear"):
+            atual = por_id.get(o["auto_id"])
+        elif o["acao"] == "desativar" and antiga not in gaijul:
+            atual = por_id.get(o["destino_auto_id"])
+        else:
+            continue
+        if atual and atual != antiga:
+            mapa[antiga] = atual
+    return mapa
+
+
 def montar(pastas: dict[str, Path], autos_gaijul: list[dict], gaijul: dict[str, dict],
-           anda: dict[str, dict], correcoes: list[dict] | None = None) -> tuple[dict, list[dict]]:
+           anda: dict[str, dict], correcoes: list[dict] | None = None,
+           renomear: dict[str, str] | None = None) -> tuple[dict, list[dict]]:
     """Índice (códigos para filtrar e contar) e as linhas completas, na mesma ordem.
     autos_gaijul: [{chave_ai, numero}]; gaijul: {chave_ai: auto exportado};
-    correcoes: as propostas locais de correcoes.analisar, mostradas por cima das células."""
+    correcoes: as propostas locais de correcoes.analisar, mostradas por cima das células;
+    renomear: {chave antiga: chave atual} (renomeios), para a coleta seguir a chave corrigida
+    no GAIJUL. Os arquivos da coleta não mudam; o registro que ficou guarda a coleta dele, e a
+    do desativado só entra nas fontes que ele não tem."""
     registros = _ler_registros(pastas)
+    for antiga, atual in (renomear or {}).items():
+        if antiga in registros:
+            velho = registros.pop(antiga)
+            destino = registros.setdefault(atual, {})
+            for f, r in velho.items():
+                destino.setdefault(f, r)
     por_chave: dict[str, list] = {}
     for c in correcoes or []:
         por_chave.setdefault(c["chave_ai"], []).append(c)
