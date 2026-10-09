@@ -41,6 +41,10 @@ from omnius.sei import formatar_processo
     ("Relatório de Pagamento - SISGRU (2016-2018) (3624565)", "quitacao_pagamento"),
     ("Decisão Judicial - Transação Penal (1995285)", "sentenca_judicial"),
     ("Sentença ação penal (021000004)", "sentenca_judicial"),
+    ("Relatório de Fiscalização - Parte I (4800910)", "relatorio_fiscalizacao"),
+    ("Relatório relatorio de fiscalização parte I e II (0005248)", "relatorio_fiscalizacao"),
+    ("Ofício de comunicação da decisão (021000005)", "decisao_outra"),
+    ("Notificação de Decisão (021000006)", "publicacao_julgamento"),
 ])
 def test_classificar(titulo, categoria):
     assert classificar(titulo) == categoria

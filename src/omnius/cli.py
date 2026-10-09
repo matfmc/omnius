@@ -215,6 +215,8 @@ def documentos(
     sem_digitalizacao: Annotated[bool, typer.Option(help="Pula os volumes digitalizados (grandes).")] = False,
     limite_mb: Annotated[float, typer.Option(help="Não baixa documento maior que isso (0 = sem limite); fica 'grande'.")] = 0,
     lista: Annotated[Optional[Path], typer.Option(help="Arquivo com um processo por linha (ex.: fase 2).")] = None,
+    categoria: Annotated[Optional[list[str]], typer.Option(
+        help="Só baixa estas categorias (repetível), nos processos em que ainda faltam.")] = None,
 ) -> None:
     """Baixa os documentos selecionados dos processos da amostra (ou de --todos, --numero ou --lista)."""
     cfg = carregar()
@@ -224,6 +226,16 @@ def documentos(
         alvos = [n for n in ("".join(c for c in x if c.isdigit()) for x in numero) if n]
     elif lista:
         alvos = [l.strip() for l in lista.read_text(encoding="utf-8").splitlines() if l.strip()]
+    elif categoria:
+        # Processos com documento dessas categorias que ainda não veio (o restrito
+        # já foi tentado nas unidades extra e não volta).
+        marcas = ",".join("?" * len(categoria))
+        alvos = [n for (n,) in banco.con.execute(
+            f"""SELECT DISTINCT d.numero FROM documento d JOIN processo p ON p.numero = d.numero
+                LEFT JOIN arquivo a ON a.numero = d.numero AND a.id_documento = d.id_documento
+                WHERE p.status = 'ok' AND d.tipo = 'DOCUMENTO' AND d.categoria IN ({marcas})
+                  AND (a.status IS NULL OR a.status IN ('erro', 'casca'))
+                ORDER BY d.numero""", list(categoria))]
     else:
         if todos:
             # Só processos cuja árvore tem peça selecionada; os com decisão no título primeiro,
@@ -267,7 +279,7 @@ def documentos(
                 local.cliente = cliente
             pasta = cfg.dados / "documentos" / num
             args = (cliente, num, pasta, cfg.sei_unidades_extra, not sem_digitalizacao,
-                    int(limite_mb * 2**20) or None)
+                    int(limite_mb * 2**20) or None, set(categoria or []) or None)
             try:
                 arquivos = documentos_mod.baixar_processo(*args)
             except SessaoExpirada:

@@ -161,10 +161,13 @@ def _baixar(cliente: ClienteSEI, a: Arquivo, link: str, pasta: Path, limite: int
 
 def baixar_processo(cliente: ClienteSEI, numero: str, pasta: Path,
                     unidades_extra: list[str] | None = None,
-                    com_digitalizacao: bool = True, limite: int | None = None) -> list[Arquivo]:
+                    com_digitalizacao: bool = True, limite: int | None = None,
+                    somente: set[str] | None = None) -> list[Arquivo]:
     """Baixa os documentos selecionados na unidade atual. Os que vierem restritos
     são tentados nas `unidades_extra`, em ordem: o documento restrito só abre nas
-    unidades por onde o processo passou. No fim, volta à unidade de origem."""
+    unidades por onde o processo passou. No fim, volta à unidade de origem.
+    Com `somente`, só vão ao SEI as categorias listadas; as outras selecionadas
+    ficam sem status, para uma rodada posterior."""
     arv = cliente.abrir_processo(numero)
     if arv is None:
         raise LookupError("processo não encontrado na pesquisa")
@@ -187,6 +190,8 @@ def baixar_processo(cliente: ClienteSEI, numero: str, pasta: Path,
     def tentar(nos: dict, unidade: str) -> None:
         for a in arquivos:
             if not a.selecionado or a.status not in (None, "restrito"):
+                continue
+            if somente and a.categoria not in somente:
                 continue
             no = nos.get(a.id_documento)
             if no is None or not no.acessivel:

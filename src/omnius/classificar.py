@@ -12,6 +12,7 @@ import unicodedata
 CATEGORIAS: list[tuple[str, re.Pattern[str]]] = [
     (nome, re.compile(padrao))
     for nome, padrao in [
+        ("relatorio_fiscalizacao", r"relatorio.*fiscaliza"),
         ("minuta_ou_proposta", r"^(minuta|proposta)\b"),
         ("julgamento_1a", r"^(termo de |decisao de )?julgamento\s*-?\s*(em\s*)?1\s*[ao°]?\s*inst"
                           r"|^julgamento\s*-\s*instancia"),
@@ -35,6 +36,8 @@ CATEGORIAS: list[tuple[str, re.Pattern[str]]] = [
         ("embargo", r"embarg"),
         ("prescricao", r"prescri"),
         ("digitalizacao", r"digitaliza|tramite fisico"),
+        # "Decisão" em qualquer posição, depois das categorias mais específicas.
+        ("decisao_outra", r"\bdecis(ao|oes)\b"),
     ]
 ]
 
@@ -45,7 +48,7 @@ DECISOES = {"julgamento_1a", "julgamento_2a", "decisao_recurso"}
 # que as resumem (Resumo, minuta, relatório, parecer...). A digitalização entra
 # à parte, só quando o processo não tem peça digital útil.
 SELECIONADAS = DECISOES | {
-    "minuta_ou_proposta", "transito_em_julgado", "decisao_outra", "resumo",
+    "relatorio_fiscalizacao", "minuta_ou_proposta", "transito_em_julgado", "decisao_outra", "resumo",
     "relatorio_circunstanciado", "parecer", "ata_julgamento", "publicacao_julgamento",
     "conciliacao", "auto_infracao", "embargo", "prescricao",
     "sentenca_judicial", "despacho_saneador", "adesao_conversao",
