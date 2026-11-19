@@ -33,7 +33,7 @@ class Config:
 def carregar() -> Config:
     load_dotenv(RAIZ / ".env")
     return Config(
-        sei_url=(os.getenv("SEI_URL") or "https://sei.icmbio.gov.br").rstrip("/"),
+        sei_url=(os.getenv("SEI_URL") or "https://icmbio.sei.gov.br").rstrip("/"),
         sei_usuario=os.getenv("SEI_USUARIO", ""),
         sei_senha=os.getenv("SEI_SENHA", ""),
         sei_unidade=os.getenv("SEI_UNIDADE") or "EJUNI",

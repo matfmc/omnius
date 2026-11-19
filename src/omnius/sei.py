@@ -7,6 +7,7 @@ páginas devolveram, sem montar URL.
 from __future__ import annotations
 
 import re
+import ssl
 import time
 from urllib.parse import urlencode, urljoin
 
@@ -70,6 +71,14 @@ def _mensagem(texto: str) -> str:
     return "sem mensagem na tela; confira usuário e senha"
 
 
+def _contexto_tls() -> ssl.SSLContext:
+    """O host do SEI (icmbio.sei.gov.br) só aceita TLS 1.2 com troca de chave RSA,
+    que o Python deixa fora das cifras padrão; sem elas o handshake falha."""
+    ctx = ssl.create_default_context()
+    ctx.set_ciphers(ssl._DEFAULT_CIPHERS + ":AES256-GCM-SHA384:AES128-GCM-SHA256")
+    return ctx
+
+
 class ClienteSEI:
     def __init__(self, cfg: Config, pausa: float | None = None):
         self.cfg = cfg
@@ -77,6 +86,7 @@ class ClienteSEI:
         self.base = cfg.sei_url + "/sei/"
         self.http = httpx.Client(
             follow_redirects=True,
+            verify=_contexto_tls(),
             timeout=httpx.Timeout(60, connect=15),
             headers={"User-Agent": AGENTE},
         )
