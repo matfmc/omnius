@@ -76,7 +76,7 @@ uv run omnius --help
 | `historico` | Abre cada processo de `--lista` e guarda o histórico completo, os andamentos (`--paralelo`, `--refazer`) |
 | `reprocessar` | Relê as árvores guardadas, sem ir ao SEI, depois de mudar a leitura ou a classificação |
 | `validar` | Relatório da coleta das árvores em `dados/relatorios/` |
-| `documentos` | Baixa as peças selecionadas (`--todos`, `--lista`, `--sem-digitalizacao`, `--limite-mb`, `--paralelo`) |
+| `documentos` | Baixa documentos (`--todos`, `--lista`, `--sem-digitalizacao`, `--limite-mb`, `--paralelo`, `--selecao gaijul\|tudo`, `--sem-unidades-extra`, `--resumido`) |
 | `ocr` | OCR em Docker dos PDFs sem texto |
 
 ## Lista de uma caixa
