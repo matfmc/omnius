@@ -114,3 +114,25 @@ def test_trava_vale_no_cliente_de_verdade():
         cliente._pedir("controlador.php?acao=procedimento_trabalhar&id_procedimento=1")
     assert cliente.requisicoes == 0
     assert issubclass(AcaoRecusada, ErroSEI)
+
+
+def test_login_recusado_e_tentado_de_novo(monkeypatch):
+    """O SEI às vezes recusa o login quando várias sessões entram juntas: espera e tenta outra vez."""
+    from omnius import sei
+    monkeypatch.setattr(sei, "INTERVALO_LOGIN", 0)
+    monkeypatch.setattr(sei, "ESPERA_LOGIN", 0)
+    cfg = Config("https://sei.exemplo", "u", "s", "Auto de Infração", [], "", None, 0)
+    cliente, chamadas = ClienteSEI(cfg), []
+
+    def entrar():
+        chamadas.append(1)
+        if len(chamadas) < 3:
+            raise sei.LoginRecusado("login recusado pelo SEI: navegador")
+
+    monkeypatch.setattr(cliente, "_entrar", entrar)
+    cliente.login()
+    assert len(chamadas) == 3
+
+    monkeypatch.setattr(cliente, "_entrar", lambda: (_ for _ in ()).throw(sei.LoginRecusado("sempre")))
+    with pytest.raises(sei.LoginRecusado):
+        cliente.login()

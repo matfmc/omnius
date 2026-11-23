@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import ssl
+import threading
 import time
 from collections.abc import Iterator
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
@@ -22,6 +23,12 @@ LOGIN = "/sip/login.php?sigla_orgao_sistema=ICMBio&sigla_sistema=SEI&infra_url=L
 CODIFICACAO = "iso-8859-1"
 AGENTE = "Omnius/0.1 (coleta autorizada pela TI do ICMBio)"
 TENTATIVAS = 4
+# Logins: um de cada vez, com um intervalo entre eles, e nova tentativa quando o SEI recusa.
+# Com várias sessões entrando no mesmo instante o SEI devolve a tela de login com o aviso
+# "O seu navegador precisa ser atualizado..." (visto em 23/11/2026 com 8 e com 16 sessões).
+INTERVALO_LOGIN = 1.0
+TENTATIVAS_LOGIN = 4
+ESPERA_LOGIN = 5.0
 
 
 class ErroSEI(Exception):
@@ -84,7 +91,14 @@ def _contexto_tls() -> ssl.SSLContext:
     return ctx
 
 
+class LoginRecusado(ErroSEI):
+    pass
+
+
 class ClienteSEI:
+    _trava_login = threading.Lock()
+    _ultimo_login = 0.0
+
     def __init__(self, cfg: Config, pausa: float | None = None):
         self.cfg = cfg
         self.pausa = cfg.pausa if pausa is None else pausa
@@ -154,6 +168,23 @@ class ClienteSEI:
     # -- Sessão ----------------------------------------------------------------
 
     def login(self) -> None:
+        """Entra no SEI. As sessões do mesmo programa entram uma de cada vez, espaçadas, e a
+        recusa do SEI é tentada de novo com espera crescente antes de virar erro."""
+        for tentativa in range(TENTATIVAS_LOGIN):
+            with ClienteSEI._trava_login:
+                falta = INTERVALO_LOGIN - (time.monotonic() - ClienteSEI._ultimo_login)
+                if falta > 0:
+                    time.sleep(falta)
+                try:
+                    return self._entrar()
+                except LoginRecusado:
+                    if tentativa == TENTATIVAS_LOGIN - 1:
+                        raise
+                finally:
+                    ClienteSEI._ultimo_login = time.monotonic()
+            time.sleep(ESPERA_LOGIN * (tentativa + 1))
+
+    def _entrar(self) -> None:
         if not (self.cfg.sei_usuario and self.cfg.sei_senha):
             raise ErroSEI("SEI_USUARIO ou SEI_SENHA vazio no .env: preencha no 1Password "
                           "(item omnius, seção dev) e rode montar-env.ps1")
@@ -170,7 +201,7 @@ class ClienteSEI:
         r, texto = self._pedir(urljoin(str(r.url), form.attributes.get("action") or ""),
                                campos, verificar_sessao=False)
         if _na_tela_de_login(r, texto):
-            raise ErroSEI(f"login recusado pelo SEI: {_mensagem(texto)}")
+            raise LoginRecusado(f"login recusado pelo SEI: {_mensagem(texto)}")
         self._ler_topo(texto)
         if not self.acao_pesquisa:
             raise ErroSEI("login aceito, mas a tela inicial do SEI não tem a pesquisa rápida")
