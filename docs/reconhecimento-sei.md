@@ -47,6 +47,24 @@ Reconhecido em 23/11/2026 na caixa EI CT Itaituba (1.983 processos, 20 páginas)
   páginas é a quantidade de opções de `selDetalhadoPaginacaoSuperior`.
 - **Custo:** 22 requisições e 15 s para as 20 páginas, com a pausa de 0,2 s.
 
+## Histórico do processo (Consultar Andamento)
+
+Reconhecido em 23/11/2026, pela caixa Auto de Infração.
+
+- **Link:** a página da árvore traz `acao=procedimento_consultar_historico`. O hash vale só
+  para a sessão que o gerou, então o processo tem de ser aberto de novo para pegar o link.
+- **Resumido e completo:** a tela abre no resumido (`hdnTipoHistorico=R`). O completo vem
+  reenviando `frmProcedimentoHistorico` com `hdnTipoHistorico=P`, que é o que o botão
+  "Ver histórico completo" faz.
+- **Tabela:** `tblHistorico`, com data e hora, unidade, usuário e descrição. A legenda traz o
+  total ("Lista de Andamentos (54 registros):"). O usuário aparece pelo CPF, com o nome na
+  dica do link; a unidade, pela sigla, com o nome na dica.
+- **Paginação:** 100 por página, por `hdnInfraPaginaAtual`. Com só duas páginas o SEI não
+  desenha o seletor `selInfraPaginacaoSuperior`: quem diz se acabou é o total da legenda. A
+  mesma regra passou a valer para o Controle de Processos.
+- **Custo:** 1.983 processos deram 360.256 andamentos. Com 16 sessões, 1.749 processos em
+  cerca de 3 minutos, sem erro; com 8, perto de 2,5 processos/s.
+
 ## Caminho de um processo
 
 | Passo | Requisição | Tempo medido |

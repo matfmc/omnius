@@ -73,6 +73,7 @@ uv run omnius --help
 | `login` | Testa o login e a troca para a caixa em uso |
 | `caixa` | Lista os processos abertos na caixa (Controle de Processos), sem abrir nenhum; `--eventos` dá a saída em JSONL |
 | `arvore` | Pesquisa os processos e grava a árvore (`--paralelo`, `--refazer erro`, `--numero`, `--lista arquivo`, `--resumido`) |
+| `historico` | Abre cada processo de `--lista` e guarda o histórico completo, os andamentos (`--paralelo`, `--refazer`) |
 | `reprocessar` | Relê as árvores guardadas, sem ir ao SEI, depois de mudar a leitura ou a classificação |
 | `validar` | Relatório da coleta das árvores em `dados/relatorios/` |
 | `documentos` | Baixa as peças selecionadas (`--todos`, `--lista`, `--sem-digitalizacao`, `--limite-mb`, `--paralelo`) |

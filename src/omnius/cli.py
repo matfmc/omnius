@@ -5,6 +5,7 @@
     omnius login                       testa o login e a troca para a unidade
     omnius caixa                       lista os processos abertos na caixa, sem abrir nenhum
     omnius arvore --limite 200         coleta as árvores dos processos pendentes
+    omnius historico --lista arq       coleta o histórico completo (andamentos) dos processos
     omnius reprocessar                 relê as árvores guardadas, sem ir ao SEI
     omnius validar                     relatório de conferência em dados/relatorios/
     omnius documentos --todos          baixa os documentos selecionados e extrai o texto
@@ -35,6 +36,7 @@ from . import arvore as arvore_mod
 from . import classificar as classificar_mod
 from . import documentos as documentos_mod
 from . import gaijul, relatorio
+from . import historico as historico_mod
 from . import ocr as ocr_mod
 from .config import RAIZ, UNIDADE_PADRAO, Config, carregar
 from .diario import Diario
@@ -425,6 +427,115 @@ def arvore(
                    erros=contagem["erro"])
         banco.fechar()
 
+
+
+@app.command()
+def historico(
+    lista: Annotated[Path, typer.Option(help="Arquivo com um processo por linha.")],
+    paralelo: Annotated[int, typer.Option(help="Sessões do SEI trabalhando ao mesmo tempo.")] = 1,
+    pausa: Annotated[Optional[float], typer.Option(help="Segundos entre requisições (padrão: OMNIUS_PAUSA).")] = None,
+    refazer: Annotated[bool, typer.Option(help="Coleta de novo os processos que já têm histórico guardado.")] = False,
+    max_erros_seguidos: Annotated[int, typer.Option(help="Para a rodada após tantos erros seguidos.")] = 5,
+) -> None:
+    """Abre cada processo da lista e guarda o histórico completo (Consultar Andamento)."""
+    cfg = _config_sei("historico")
+    registrar = Registro(cfg)
+    pasta = cfg.dados / "brutos" / "historico"
+    pasta.mkdir(parents=True, exist_ok=True)
+    pedidos = list(dict.fromkeys(
+        n for n in ("".join(c for c in l if c.isdigit()) for l in lista.read_text(encoding="utf-8-sig").splitlines()) if n))
+    # Retomável: o histórico guardado é o próprio marcador de "feito".
+    alvos = [n for n in pedidos if refazer or not (pasta / f"{n}.json.gz").exists()]
+    typer.echo(f"lista com {len(pedidos)} processos: {len(pedidos) - len(alvos)} já têm histórico, {len(alvos)} a coletar")
+    if not alvos:
+        return
+
+    local = threading.local()
+    clientes: list[ClienteSEI] = []
+    trava = threading.Lock()
+
+    def coletar(num: str):
+        t0 = time.monotonic()
+        try:
+            cliente = getattr(local, "cliente", None)
+            if cliente is None:
+                cliente = ClienteSEI(cfg, pausa)
+                with trava:
+                    clientes.append(cliente)
+                cliente.login()
+                local.cliente = cliente
+            try:
+                paginas = cliente.historico_do_processo(num)
+            except SessaoExpirada:
+                cliente.login()
+                paginas = cliente.historico_do_processo(num)
+            return num, paginas, None, int((time.monotonic() - t0) * 1000)
+        except Exception as e:
+            return num, None, f"{type(e).__name__}: {e}", int((time.monotonic() - t0) * 1000)
+
+    diario = Diario("omnius", cfg.logs, tarefa=f"Histórico de {len(alvos)} processos", caixa=cfg.sei_unidade,
+                    caixa_padrao=UNIDADE_PADRAO, unidade="processos")
+    diario.inicio(f"{len(alvos)} processos nesta rodada, {paralelo} sessões do SEI em paralelo", feitos=0, total=len(alvos),
+                  config=_retrato_config(cfg if pausa is None else dataclasses.replace(cfg, pausa=pausa),
+                                         **{"Sessões em paralelo": paralelo}))
+    registrar("inicio", comando="historico", processos=len(alvos), paralelo=paralelo)
+    contagem = {"ok": 0, "nao_encontrado": 0, "erro": 0}
+    andamentos = erros_seguidos = 0
+    inicio = time.monotonic()
+    parou = True
+    executor = ThreadPoolExecutor(max_workers=paralelo)
+    futuros = [executor.submit(coletar, n) for n in alvos]
+    try:
+        for i, fut in enumerate(as_completed(futuros), 1):
+            num, paginas, erro, ms = fut.result()
+            lidos: list = []
+            if not erro and paginas is not None:
+                try:
+                    lidas = [historico_mod.ler_pagina(h) for h in paginas]
+                    lidos = [a for p in lidas for a in p.andamentos]
+                    if len(lidos) != lidas[0].total:
+                        erro = f"o SEI declara {lidas[0].total} andamentos e a leitura achou {len(lidos)}"
+                except historico_mod.TelaInesperada as e:
+                    erro = str(e)
+            contagem["erro" if erro else "nao_encontrado" if paginas is None else "ok"] += 1
+            campos = dict(feitos=i, total=len(alvos), erros=contagem["erro"],
+                          contadores={"abertos": contagem["ok"], "não encontrados": contagem["nao_encontrado"],
+                                      "andamentos": andamentos})
+            if erro:
+                registrar("historico", numero=num, status="erro", ms=ms, erro=erro)
+                diario.diga(f"[{i}/{len(alvos)}] {num} ERRO {erro}", nivel="erro", **campos)
+                erros_seguidos += 1
+                if erros_seguidos >= max_erros_seguidos:
+                    registrar("parada", motivo="erros seguidos", erros=erros_seguidos)
+                    diario.diga(f"parando: {erros_seguidos} erros seguidos", nivel="erro")
+                    raise typer.Exit(2)
+                continue
+            erros_seguidos = 0
+            if paginas is None:
+                registrar("historico", numero=num, status="nao_encontrado", ms=ms)
+                diario.diga(f"[{i}/{len(alvos)}] {num} não encontrado", nivel="aviso", **campos)
+                continue
+            with gzip.open(pasta / f"{num}.json.gz", "wt", encoding="utf-8") as f:
+                json.dump({"numero": num, "unidade": cfg.sei_unidade,
+                           "coletado_em": datetime.now().isoformat(timespec="seconds"),
+                           "total": len(lidos), "andamentos": historico_mod.em_dicionarios(lidos),
+                           "paginas": paginas}, f, ensure_ascii=False)
+            andamentos += len(lidos)
+            campos["contadores"]["andamentos"] = andamentos
+            registrar("historico", numero=num, status="ok", andamentos=len(lidos), paginas=len(paginas), ms=ms)
+            diario.andamento(f"[{i}/{len(alvos)}] {num} ok {len(lidos)} andamentos {ms} ms", **campos)
+        parou = False
+    finally:
+        for f in futuros:
+            f.cancel()
+        executor.shutdown(wait=True)
+        for c in clientes:
+            c.fechar()
+        duracao = int(time.monotonic() - inicio)
+        registrar("fim", comando="historico", segundos=duracao, contagem=contagem)
+        diario.fim(f"fim da rodada em {duracao} s: {contagem['ok']} históricos, {contagem['nao_encontrado']} não "
+                   f"encontrados, {contagem['erro']} erros" + (" (interrompida)" if parou else ""), ok=not parou,
+                   erros=contagem["erro"])
 
 
 @app.command()

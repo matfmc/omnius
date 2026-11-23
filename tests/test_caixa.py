@@ -30,6 +30,8 @@ def tela(pagina: int, total: int, visualizacao: str = "D", meus: str = "T") -> s
     faixa = f" - {ids.start + 1} a {ids.stop}" if paginas > 1 else ""
     tabela = (f'<table id="tblProcessosDetalhado"><caption>Processos ({total:,} registros{faixa}):</caption>'
               f'<tr><th>Processo</th><th>Tipo</th></tr>{linhas}</table>').replace(",", ".") if total else ""
+    if paginas == 2:   # com só duas páginas o SEI não desenha o seletor
+        seletor = ""
     return f"""<html><body>
       <a id="linkMenu22" link="procedimento_controlar" href="controlador.php?acao=procedimento_controlar&reset=1&infra_hash=abc"></a>
       <form id="frmProcedimentoControlar" method="post" action="controlador.php?acao=procedimento_controlar&infra_hash=def">
@@ -85,6 +87,11 @@ def test_listar_caixa_percorre_todas_as_paginas():
     assert [p.numero for p in paginas] == [0, 1, 2]
     assert [x.numero for p in paginas for x in p.processos] == [numero(i) for i in range(8)]
     assert all("acao=procedimento_controlar" in u for u in cliente.pedidos)
+
+
+def test_listar_caixa_com_duas_paginas_sem_seletor():
+    cliente = SEIFalso(total=5)
+    assert [x.numero for p, _ in cliente.listar_caixa() for x in p.processos] == [numero(i) for i in range(5)]
 
 
 def test_listar_caixa_nao_deixa_abrir_processo():

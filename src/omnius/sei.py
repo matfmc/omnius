@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 import httpx
 from selectolax.lexbor import LexborHTMLParser as HTMLParser, LexborNode as Node
 
-from . import arvore, caixa
+from . import arvore, caixa, historico
 from .config import Config
 
 LOGIN = "/sip/login.php?sigla_orgao_sistema=ICMBio&sigla_sistema=SEI&infra_url=L3NlaS8="
@@ -226,6 +226,7 @@ class ClienteSEI:
             raise SessaoExpirada("sem sessão: faça o login antes")
         self.restringir({"procedimento_controlar"})
         _, texto = self._pedir(self.link_controle)
+        lidos = 0
         while True:
             try:
                 pagina = caixa.ler_pagina(texto)
@@ -233,7 +234,9 @@ class ClienteSEI:
                 raise ErroSEI(str(e)) from e
             yield pagina, texto
             proxima = pagina.numero + 1
-            if proxima >= pagina.paginas:
+            lidos += len(pagina.processos)
+            # Com só duas páginas o SEI não desenha o seletor de página: vale o total declarado.
+            if lidos >= pagina.total or not pagina.processos:
                 return
             # O mesmo que o botão "próxima página": reenvia o formulário da tela com a
             # página pedida (infraAcaoPaginar).
@@ -277,6 +280,55 @@ class ClienteSEI:
         if "html" in tipo and 'id="frmLogin"' in conteudo[:200_000].decode(CODIFICACAO, "replace"):
             raise SessaoExpirada("o SEI voltou para a tela de login")
         return tipo, conteudo, len(conteudo)
+
+    _LINK_HISTORICO = re.compile(r"controlador\.php\?acao=procedimento_consultar_historico[^\"'<> ]+")
+
+    def historico_completo(self, link: str) -> list[str]:
+        """Páginas (HTML) do histórico completo, a partir do link "Consultar Andamento" que a
+        árvore do processo traz. A tela abre no resumido; o completo vem reenviando o formulário."""
+        _, texto = self._pedir(link)
+        paginas: list[str] = []
+        numero = lidos = 0
+        while True:
+            form = HTMLParser(texto).css_first(historico.FORMULARIO)
+            if form is None:
+                raise ErroSEI("a tela de histórico não veio (sem frmProcedimentoHistorico)")
+            campos = _campos(form)
+            campos["hdnTipoHistorico"] = "P"
+            campos["hdnInfraPaginaAtual"] = str(numero)
+            _, texto = self._pedir((form.attributes.get("action") or "").replace("&amp;", "&"), campos)
+            try:
+                lida = historico.ler_pagina(texto)
+            except historico.TelaInesperada as e:
+                raise ErroSEI(str(e)) from e
+            if lida.tipo != "P" or lida.numero != numero:
+                raise ErroSEI(f"pedi a página {numero + 1} do histórico completo e o SEI devolveu outra")
+            paginas.append(texto)
+            numero += 1
+            lidos += len(lida.andamentos)
+            # Com só duas páginas o SEI não desenha o seletor de página (só o botão "próxima"),
+            # então quem diz se acabou é o total declarado na legenda.
+            if lidos >= lida.total or not lida.andamentos:
+                return paginas
+
+    def historico_do_processo(self, numero: str) -> list[str] | None:
+        """Histórico completo do processo, ou None se a pesquisa não o encontrou."""
+        if not self.acao_pesquisa:
+            raise SessaoExpirada("sem sessão: faça o login antes")
+        _, texto = self._pedir(self.acao_pesquisa, {"txtPesquisaRapida": formatar_processo(numero)})
+        quadro = HTMLParser(texto).css_first("#ifrArvore")
+        if quadro is None or not quadro.attributes.get("src"):
+            return None
+        _, principal = self._pedir(quadro.attributes["src"])
+        # Como em abrir_processo: a pesquisa às vezes abre OUTRO processo que cita o número.
+        # Só o nó do processo interessa aqui, e ele vem na página principal (as pastas, não).
+        raiz = next((n for n in arvore.ler_nos(principal) if n.tipo == "PROCESSO" and n.pai is None), None)
+        if raiz is None or re.sub(r"\D", "", raiz.titulo or "") != re.sub(r"\D", "", numero):
+            return None
+        m = self._LINK_HISTORICO.search(principal)
+        if not m:
+            raise ErroSEI("a árvore do processo veio sem o link de Consultar Andamento")
+        return self.historico_completo(m[0].replace("&amp;", "&"))
 
     def abrir_processo(self, numero: str) -> arvore.Arvore | None:
         """Árvore completa do processo, ou None se a pesquisa não o encontrou."""
