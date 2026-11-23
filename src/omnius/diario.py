@@ -13,7 +13,8 @@ Este arquivo é o contrato entre os programas e o painel. Cada projeto leva uma 
 
 `diga` escreve uma linha na janela (`17:30:31 texto`). `andamento` é para o que se repete
 muitas vezes: na janela, uma linha só, que se atualiza no lugar, com barra e porcentagem;
-assim a janela não vira uma lista sem fim. No arquivo `eventos-AAAA-MM-DD.jsonl` as duas
+assim a janela não vira uma lista sem fim. `detalhe` mostra, na linha de baixo da barra, o
+que está sendo feito agora (o documento que está baixando, por exemplo), sem mexer na barra. No arquivo `eventos-AAAA-MM-DD.jsonl` as duas
 gravam uma linha em JSON por chamada, e é esse arquivo que o painel lê.
 
 Só `texto` é obrigatório: sem números, a rodada aparece no painel apenas como terminal; com
@@ -77,6 +78,21 @@ def linha_de_andamento(hora: str, texto: str, feitos=None, total=None, largura: 
     return linha if len(linha) <= largura else linha[:max(0, largura - 1)] + "…"
 
 
+def _ligar_ansi() -> None:
+    """No Windows, liga no console os códigos de cursor que a barra de duas linhas usa."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        k = ctypes.windll.kernel32
+        h = k.GetStdHandle(-11)
+        modo = ctypes.c_uint32()
+        if k.GetConsoleMode(h, ctypes.byref(modo)):
+            k.SetConsoleMode(h, modo.value | 0x0004)
+    except Exception:
+        pass
+
+
 class Diario:
     def __init__(self, projeto: str, pasta: str | Path, *, eco: bool = True, **fixos):
         self.projeto = projeto
@@ -89,7 +105,10 @@ class Diario:
         if os.environ.get(CHAMADOR):
             self.fixos["chamador"] = os.environ[CHAMADOR]
             self.fixos["rodada_chamador"] = os.environ.get(RODADA_CHAMADOR, "")
-        self._aberta = 0   # tamanho da linha de andamento ainda aberta na janela
+        self._aberta = False   # há um bloco de andamento (barra + detalhe) aberto na janela
+        self._barra = ""       # a linha da barra, como foi desenhada da última vez
+        self._detalhe = ""     # a linha de baixo
+        _ligar_ansi()
         self._trava = threading.RLock()
 
     def para_filho(self) -> dict[str, str]:
@@ -100,9 +119,20 @@ class Diario:
     # -- janela ----------------------------------------------------------------
 
     def _fechar_linha(self) -> None:
+        """Deixa a barra e o detalhe como estão e põe o cursor abaixo deles."""
         if self._aberta:
-            print(flush=True)
-            self._aberta = 0
+            print("\n" if self._detalhe else "", flush=True)
+            self._aberta, self._barra, self._detalhe = False, "", ""
+
+    def _desenhar(self) -> None:
+        """Barra na primeira linha, detalhe na segunda; o cursor volta para a primeira."""
+        largura = shutil.get_terminal_size((100, 30)).columns - 1
+        corta = lambda t: t if len(t) <= largura else t[:max(0, largura - 1)] + "…"
+        saida = "\r\x1b[K" + corta(self._barra)
+        if self._detalhe:
+            saida += "\n\x1b[K" + corta(self._detalhe) + "\x1b[1A\r"
+        print(saida, end="", flush=True)
+        self._aberta = True
 
     def _gravar(self, agora: datetime, texto: str, nivel: str, campos: dict) -> None:
         evento = {"ts": agora.isoformat(timespec="seconds"), "projeto": self.projeto, "rodada": self.rodada,
@@ -132,10 +162,19 @@ class Diario:
         with self._trava:
             agora = datetime.now()
             if self.eco and sys.stdout.isatty():
-                largura = shutil.get_terminal_size((100, 30)).columns - 1
-                linha = linha_de_andamento(f"{agora:%H:%M:%S}", texto, campos.get("feitos"), campos.get("total"), largura)
-                print("\r" + linha + " " * max(0, self._aberta - len(linha)), end="", flush=True)
-                self._aberta = len(linha)
+                self._barra = linha_de_andamento(f"{agora:%H:%M:%S}", texto, campos.get("feitos"), campos.get("total"), 10_000)
+                self._desenhar()
+            self._gravar(agora, texto, "info", campos)
+
+    def detalhe(self, texto: str, **campos) -> None:
+        """O que está sendo feito agora, na linha de baixo da barra (que não se mexe). No
+        arquivo, um evento por chamada, como qualquer outra linha."""
+        with self._trava:
+            agora = datetime.now()
+            if self.eco and sys.stdout.isatty():
+                self._barra = self._barra or f"{agora:%H:%M:%S} em andamento"
+                self._detalhe = f"         {texto}"
+                self._desenhar()
             self._gravar(agora, texto, "info", campos)
 
     def inicio(self, texto: str, **campos) -> None:

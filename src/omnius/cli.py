@@ -626,7 +626,7 @@ def documentos(
                 # Qual documento está indo: na janela, a linha que se atualiza; no painel, uma linha cada.
                 texto = f"sessão {sessao} · {num} · documento {n} de {de}: {a.titulo}"
                 if resumido:
-                    diario.andamento(texto, sem_linha=False)
+                    diario.detalhe(texto)   # embaixo da barra, que continua mostrando os processos
                 else:
                     diario.diga(texto, eco=False)
 
@@ -652,6 +652,8 @@ def documentos(
     diario.inicio(f"{len(alvos)} processos, {paralelo} sessões do SEI em paralelo", feitos=0, total=len(alvos),
                   config=_retrato_config(cfg if pausa is None else dataclasses.replace(cfg, pausa=pausa),
                                          **{"Sessões em paralelo": paralelo}))
+    if resumido:
+        diario.andamento(f"[0/{len(alvos)}] começando", feitos=0, total=len(alvos), sem_linha=True)
     inicio = ultimo_resumo = time.monotonic()
     total: dict[str, int] = {}
     erros = 0
