@@ -69,6 +69,7 @@ uv run omnius --help
 
 | Comando | Para quê |
 |---|---|
+| `config` | Mostra a configuração em vigor, sem segredos, e a publica para o painel web |
 | `login` | Testa o login e a troca para a caixa em uso |
 | `caixa` | Lista os processos abertos na caixa (Controle de Processos), sem abrir nenhum; `--eventos` dá a saída em JSONL |
 | `arvore` | Pesquisa os processos e grava a árvore (`--paralelo`, `--refazer erro`, `--numero`) |
@@ -94,6 +95,13 @@ Os comandos `caixa`, `arvore` e `documentos` contam o andamento no diário
 (`logs/eventos-<data>.jsonl`, pelo `src/omnius/diario.py`), que o painel web
 [Corrin](https://github.com/matfmc/corrin) lê para mostrar a rodada numa página, só de
 leitura. Sem o painel, nada muda: o diário é só mais um arquivo de log.
+
+No painel o Omnius é o **motor**: não tem cartão de andamento, e sim uma faixa com a
+configuração em vigor. Todo comando que vai ao SEI (e o `omnius config`) grava
+`logs/motor.json` com a configuração geral, sem segredos: do login, só se está guardado.
+Quando um agente o chama, o trabalho aparece no cartão do agente.
+
+Na janela, `omnius caixa` mostra uma linha só, que se atualiza a cada página.
 
 ## Testes
 

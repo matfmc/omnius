@@ -1,6 +1,7 @@
 """Linha de comando do Omnius: navega no SEI e coleta os processos.
 
     omnius --unidade SIGLA <comando>   escolhe a caixa (padrão: Auto de Infração)
+    omnius config                      mostra a configuração em vigor, sem segredos
     omnius login                       testa o login e a troca para a unidade
     omnius caixa                       lista os processos abertos na caixa, sem abrir nenhum
     omnius arvore --limite 200         coleta as árvores dos processos pendentes
@@ -19,6 +20,7 @@ import dataclasses
 import getpass
 import gzip
 import json
+import subprocess
 import sys
 import threading
 import time
@@ -34,7 +36,7 @@ from . import classificar as classificar_mod
 from . import documentos as documentos_mod
 from . import gaijul, relatorio
 from . import ocr as ocr_mod
-from .config import UNIDADE_PADRAO, Config, carregar
+from .config import RAIZ, UNIDADE_PADRAO, Config, carregar
 from .diario import Diario
 from .estado import Banco
 from .sei import ClienteSEI, ErroSEI, SessaoExpirada
@@ -69,6 +71,46 @@ def _principal(
     _opcoes["unidade"] = unidade
 
 
+def _versao() -> str:
+    try:
+        r = subprocess.run(["git", "-C", str(RAIZ), "rev-parse", "--short", "HEAD"],
+                           capture_output=True, text=True, timeout=5)
+        return r.stdout.strip() or "desconhecida"
+    except (OSError, subprocess.SubprocessError):
+        return "desconhecida"
+
+
+def _retrato_config(cfg: Config, **extras) -> dict[str, str]:
+    """A configuração em vigor, para mostrar a quem acompanha. Nunca leva segredo: do login
+    só diz se está guardado, sem usuário nem senha."""
+    itens = {
+        "Endereço do SEI": cfg.sei_url,
+        "Caixa": cfg.sei_unidade,
+        "Pausa entre requisições": f"{cfg.pausa:g} s".replace(".", ","),
+        "Caixas extras (documento restrito)": ", ".join(cfg.sei_unidades_extra) or "nenhuma",
+        "Pasta de dados": str(cfg.dados),
+        "Login guardado": "sim" if cfg.sei_usuario and cfg.sei_senha else "não: pede na janela",
+        "Versão": _versao(),
+    }
+    itens.update({k: str(v) for k, v in extras.items() if v is not None})
+    return itens
+
+
+def _publicar_config() -> dict[str, str]:
+    """Grava em logs/motor.json a configuração geral (a do .env, sem as opções da linha de
+    comando), que o painel web lê e mostra. O painel não lê o .env nem altera nada."""
+    cfg = carregar()
+    itens = _retrato_config(cfg)
+    try:
+        cfg.logs.mkdir(parents=True, exist_ok=True)
+        (cfg.logs / "motor.json").write_text(json.dumps(
+            {"visto": f"{datetime.now():%d/%m %H:%M}", "config": itens}, ensure_ascii=False, indent=1),
+            encoding="utf-8")
+    except OSError:
+        pass
+    return itens
+
+
 def _config_sei(comando: str) -> Config:
     """Configuração dos comandos que navegam no SEI: mostra sempre a caixa em uso,
     avisa quando não é a padrão e pede o login a quem supervisiona se o .env não o tem."""
@@ -87,6 +129,7 @@ def _config_sei(comando: str) -> Config:
         senha = cfg.sei_senha or getpass.getpass("  senha: ")
         cfg = dataclasses.replace(cfg, sei_usuario=usuario, sei_senha=senha)
     Registro(cfg)("sessao", comando=comando, unidade=cfg.sei_unidade)
+    _publicar_config()
     return cfg
 
 
@@ -109,6 +152,15 @@ def _salvar_brutos(cfg: Config, numero: str, paginas: list[str]) -> None:
                 "paginas": paginas}
     with gzip.open(pasta / f"{numero}.json.gz", "wt", encoding="utf-8") as f:
         json.dump(conteudo, f, ensure_ascii=False)
+
+
+@app.command()
+def config() -> None:
+    """Mostra a configuração em vigor, sem segredos, e a publica para o painel web."""
+    for rotulo, valor in _publicar_config().items():
+        typer.echo(f"{rotulo + ':':38} {valor}")
+    if _opcoes["unidade"]:
+        typer.echo(f"\nNesta chamada, com --unidade, a caixa seria: {_opcoes['unidade']}")
 
 
 @app.command()
@@ -151,7 +203,8 @@ def caixa(
         if eventos:
             typer.echo(json.dumps({"evento": evento, **dados}, ensure_ascii=False))
             sys.stdout.flush()
-        diario.diga(texto, **(painel or {}))
+        # O que se repete (entrar, abrir, cada página) ocupa uma linha só na janela.
+        (diario.andamento if evento in ("login", "sessao_ok", "pagina") else diario.diga)(texto, **(painel or {}))
 
     inicio = time.monotonic()
     cliente = ClienteSEI(cfg, pausa)
@@ -159,7 +212,8 @@ def caixa(
     brutos: list[str] = []
     total = paginas = 0
     try:
-        avisar("login", f"entrando no SEI ({cfg.sei_url})...", {"estado": "inicio", "etapa": 0},
+        em_vigor = _retrato_config(cfg if pausa is None else dataclasses.replace(cfg, pausa=pausa))
+        avisar("login", f"entrando no SEI ({cfg.sei_url})...", {"estado": "inicio", "etapa": 0, "config": em_vigor},
                url=cfg.sei_url, unidade=cfg.sei_unidade)
         cliente.login()
         avisar("sessao_ok", f"sessão aberta na caixa {cliente.unidade_atual}; só a tela de "
@@ -173,7 +227,8 @@ def caixa(
             ms = int((time.monotonic() - t0) * 1000)
             avisar("pagina", f"[página {pagina.numero + 1}/{paginas}] {len(pagina.processos)} processos "
                    f"· {len(processos)} de {total} lidos · {ms} ms",
-                   {"etapa": 2, "feitos": len(processos), "total": total},
+                   {"etapa": 2, "feitos": len(processos), "total": total,
+                    "contadores": {"requisições": cliente.requisicoes}},
                    pagina=pagina.numero + 1, paginas=paginas, na_pagina=len(pagina.processos),
                    lidos=len(processos), total=total, ms=ms, novos=novos)
             t0 = time.monotonic()
@@ -199,7 +254,8 @@ def caixa(
     avisar("fim", f"fim: {len(processos)} processos da caixa {cliente.unidade_atual} em {segundos} s, "
            f"{cliente.requisicoes} requisições",
            {"nivel": "ok" if confere else "erro", "estado": "fim" if confere else "falhou",
-            "feitos": len(processos), "total": total, "destino": str(pasta)},
+            "feitos": len(processos), "total": total, "destino": str(pasta),
+            "contadores": {"requisições": cliente.requisicoes}},
            unidade=cliente.unidade_atual, lidos=len(processos), total=total, confere=confere,
            paginas=paginas, segundos=segundos, requisicoes=cliente.requisicoes,
            lista=str(arq_lista), bruto=str(arq_bruto))
@@ -293,7 +349,9 @@ def arvore(
     diario = Diario("omnius", cfg.logs, eco=False, tarefa=f"Árvore de {len(alvos)} processos",
                     caixa=cfg.sei_unidade, caixa_padrao=UNIDADE_PADRAO, unidade="processos")
     diario.inicio(f"{len(alvos)} processos nesta rodada, {paralelo} sessões do SEI em paralelo",
-                  feitos=0, total=len(alvos))
+                  feitos=0, total=len(alvos), config=_retrato_config(
+                      cfg if pausa is None else dataclasses.replace(cfg, pausa=pausa),
+                      **{"Sessões em paralelo": paralelo}))
     parou = True
 
     def dizer(i: int, texto: str, nivel: str = "info") -> None:
@@ -438,7 +496,9 @@ def documentos(
     diario = Diario("omnius", cfg.logs, eco=False, tarefa=f"Documentos de {len(alvos)} processos",
                     caixa=cfg.sei_unidade, caixa_padrao=UNIDADE_PADRAO, unidade="processos",
                     destino=str(cfg.dados / "documentos"))
-    diario.inicio(f"{len(alvos)} processos, {paralelo} sessões do SEI em paralelo", feitos=0, total=len(alvos))
+    diario.inicio(f"{len(alvos)} processos, {paralelo} sessões do SEI em paralelo", feitos=0, total=len(alvos),
+                  config=_retrato_config(cfg if pausa is None else dataclasses.replace(cfg, pausa=pausa),
+                                         **{"Sessões em paralelo": paralelo}))
     inicio = ultimo_resumo = time.monotonic()
     total: dict[str, int] = {}
     erros = 0

@@ -7,13 +7,17 @@ Este arquivo é o contrato entre os programas e o painel. Cada projeto leva uma 
                     caixa="EI CT Itaituba", caixa_padrao="Auto de Infração", unidade="processos",
                     etapas=["Entrar no SEI", "Ler a lista", "Gravar o CSV"])
     diario.inicio("entrando no SEI", etapa=0)
-    diario.diga("página 12 de 20 lida", etapa=1, feitos=1200, total=1983)
+    diario.andamento("página 12 de 20", etapa=1, feitos=1200, total=1983)
     diario.diga("registro fora do schema", nivel="erro")
     diario.fim("1.983 processos gravados", feitos=1983, total=1983)
 
-Na tela sai `17:30:31 página 12 de 20 lida`. No arquivo `eventos-AAAA-MM-DD.jsonl` sai a mesma
-linha em JSON, com os números. Só `texto` é obrigatório: sem números, a rodada aparece no painel
-apenas como terminal; com `feitos` e `total`, ganha barra, velocidade e previsão.
+`diga` escreve uma linha na janela (`17:30:31 texto`). `andamento` é para o que se repete
+muitas vezes: na janela, uma linha só, que se atualiza no lugar, com barra e porcentagem;
+assim a janela não vira uma lista sem fim. No arquivo `eventos-AAAA-MM-DD.jsonl` as duas
+gravam uma linha em JSON por chamada, e é esse arquivo que o painel lê.
+
+Só `texto` é obrigatório: sem números, a rodada aparece no painel apenas como terminal; com
+`feitos` e `total`, ganha barra, velocidade e previsão.
 
 Campos de um evento:
 
@@ -29,8 +33,14 @@ Campos de um evento:
     feitos, total, erros  números do andamento
     etapas    lista com os passos da tarefa;  etapa: índice do passo atual
     contadores  números próprios do trabalho, ex.: {"campos gravados": 514}
+    config    configuração em vigor, sem segredos, ex.: {"Pausa entre requisições": "0,2 s"}
     destino   onde a rodada está salvando
     sem_sinal_apos  segundos de silêncio até o painel avisar "sem sinal" (padrão 180)
+    chamador, rodada_chamador   quem chamou este programa (preenchido aqui; ver abaixo)
+
+Um programa que serve de motor a outro (o Omnius, chamado pelo Agamemnon) grava o próprio
+diário. Para o painel saber de quem é o trabalho, quem chama passa `diario.para_filho()` no
+ambiente do processo filho; o `Diario` do filho lê essas variáveis sozinho.
 
 Gravar o diário nunca derruba o trabalho: se o arquivo não puder ser escrito, a linha sai só
 na tela.
@@ -39,10 +49,26 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import sys
 from datetime import datetime
 from pathlib import Path
 
 NIVEIS = ("info", "ok", "aviso", "erro")
+CHAMADOR, RODADA_CHAMADOR = "DIARIO_CHAMADOR", "DIARIO_RODADA_CHAMADOR"
+
+
+def linha_de_andamento(hora: str, texto: str, feitos=None, total=None, largura: int = 100) -> str:
+    """A linha única da janela: hora, barra e porcentagem (se houver números) e o texto,
+    cortada para caber numa linha só."""
+    partes = [hora]
+    if isinstance(feitos, (int, float)) and isinstance(total, (int, float)) and total > 0:
+        fracao = max(0.0, min(1.0, feitos / total))
+        cheio = int(20 * fracao)
+        partes.append("[" + "█" * cheio + "░" * (20 - cheio) + f"] {100 * fracao:3.0f}%")
+    partes.append(texto)
+    linha = " ".join(partes)
+    return linha if len(linha) <= largura else linha[:max(0, largura - 1)] + "…"
 
 
 class Diario:
@@ -54,11 +80,24 @@ class Diario:
         # O que vale para a rodada toda vai em todos os eventos: o painel pode começar a
         # ler de qualquer linha.
         self.fixos = {k: v for k, v in fixos.items() if v is not None}
+        if os.environ.get(CHAMADOR):
+            self.fixos["chamador"] = os.environ[CHAMADOR]
+            self.fixos["rodada_chamador"] = os.environ.get(RODADA_CHAMADOR, "")
+        self._aberta = 0   # tamanho da linha de andamento ainda aberta na janela
 
-    def diga(self, texto: str, *, nivel: str = "info", eco: bool | None = None, **campos) -> None:
-        agora = datetime.now()
-        if self.eco if eco is None else eco:
-            print(f"{agora:%H:%M:%S} {texto}", flush=True)
+    def para_filho(self) -> dict[str, str]:
+        """Variáveis de ambiente para um programa chamado por este: o diário dele passa a
+        dizer de quem é o trabalho."""
+        return {CHAMADOR: self.projeto, RODADA_CHAMADOR: self.rodada}
+
+    # -- janela ----------------------------------------------------------------
+
+    def _fechar_linha(self) -> None:
+        if self._aberta:
+            print(flush=True)
+            self._aberta = 0
+
+    def _gravar(self, agora: datetime, texto: str, nivel: str, campos: dict) -> None:
         evento = {"ts": agora.isoformat(timespec="seconds"), "projeto": self.projeto, "rodada": self.rodada,
                   **self.fixos, "texto": texto, "nivel": nivel if nivel in NIVEIS else "info",
                   **{k: v for k, v in campos.items() if v is not None}}
@@ -68,6 +107,27 @@ class Diario:
                 f.write(json.dumps(evento, ensure_ascii=False, default=str) + "\n")
         except OSError:
             pass
+
+    # -- o que os programas chamam ---------------------------------------------
+
+    def diga(self, texto: str, *, nivel: str = "info", eco: bool | None = None, **campos) -> None:
+        """Uma linha na janela e um evento no arquivo."""
+        agora = datetime.now()
+        if self.eco if eco is None else eco:
+            self._fechar_linha()
+            print(f"{agora:%H:%M:%S} {texto}", flush=True)
+        self._gravar(agora, texto, nivel, campos)
+
+    def andamento(self, texto: str, **campos) -> None:
+        """Para o que se repete: na janela, a mesma linha se atualiza no lugar; no arquivo,
+        um evento por chamada. Fora de um terminal (saída redirecionada), nada vai à tela."""
+        agora = datetime.now()
+        if self.eco and sys.stdout.isatty():
+            largura = shutil.get_terminal_size((100, 30)).columns - 1
+            linha = linha_de_andamento(f"{agora:%H:%M:%S}", texto, campos.get("feitos"), campos.get("total"), largura)
+            print("\r" + linha + " " * max(0, self._aberta - len(linha)), end="", flush=True)
+            self._aberta = len(linha)
+        self._gravar(agora, texto, "info", campos)
 
     def inicio(self, texto: str, **campos) -> None:
         self.diga(texto, estado="inicio", **campos)
