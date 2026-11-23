@@ -88,6 +88,13 @@ tem de bater com o que o SEI declara; se não bater, o comando sai com código 2
 A tela precisa estar em "Visualização detalhada" e "Ver todos os processos". São
 preferências do usuário no SEI, e o Omnius não as muda: ele para e avisa.
 
+## Acompanhamento ao vivo
+
+Os comandos `caixa`, `arvore` e `documentos` contam o andamento no diário
+(`logs/eventos-<data>.jsonl`, pelo `src/omnius/diario.py`), que o painel web
+[Corrin](https://github.com/matfmc/corrin) lê para mostrar a rodada numa página, só de
+leitura. Sem o painel, nada muda: o diário é só mais um arquivo de log.
+
 ## Testes
 
 ```powershell

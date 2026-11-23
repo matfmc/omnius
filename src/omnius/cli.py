@@ -35,6 +35,7 @@ from . import documentos as documentos_mod
 from . import gaijul, relatorio
 from . import ocr as ocr_mod
 from .config import UNIDADE_PADRAO, Config, carregar
+from .diario import Diario
 from .estado import Banco
 from .sei import ClienteSEI, ErroSEI, SessaoExpirada
 
@@ -139,13 +140,18 @@ def caixa(
     arq_lista = pasta / f"processos-{agora:%Y-%m-%d-%H%M%S}.json"
     arq_bruto = cfg.dados / "brutos" / "controle" / f"{_nome_de_pasta(cfg.sei_unidade)}-{agora:%Y-%m-%d-%H%M%S}.json.gz"
 
-    def avisar(evento: str, texto: str, **dados) -> None:
+    # O diário é a linha simples da janela e, ao mesmo tempo, o que o painel web lê. Com
+    # --eventos a saída é só o JSONL para quem chamou, e o diário vai apenas para o arquivo.
+    diario = Diario("omnius", cfg.logs, eco=not eventos, tarefa=f"Lista da caixa {cfg.sei_unidade}",
+                    caixa=cfg.sei_unidade, caixa_padrao=UNIDADE_PADRAO, unidade="processos",
+                    etapas=["Entrar no SEI", "Abrir a caixa", "Ler as páginas"])
+
+    def avisar(evento: str, texto: str, painel: dict | None = None, **dados) -> None:
         registrar(evento, **dados)
         if eventos:
             typer.echo(json.dumps({"evento": evento, **dados}, ensure_ascii=False))
             sys.stdout.flush()
-        else:
-            typer.echo(texto)
+        diario.diga(texto, **(painel or {}))
 
     inicio = time.monotonic()
     cliente = ClienteSEI(cfg, pausa)
@@ -153,10 +159,11 @@ def caixa(
     brutos: list[str] = []
     total = paginas = 0
     try:
-        avisar("login", f"entrando no SEI ({cfg.sei_url})...", url=cfg.sei_url, unidade=cfg.sei_unidade)
+        avisar("login", f"entrando no SEI ({cfg.sei_url})...", {"estado": "inicio", "etapa": 0},
+               url=cfg.sei_url, unidade=cfg.sei_unidade)
         cliente.login()
         avisar("sessao_ok", f"sessão aberta na caixa {cliente.unidade_atual}; só a tela de "
-               f"controle de processos será pedida", unidade=cliente.unidade_atual)
+               f"controle de processos será pedida", {"etapa": 1}, unidade=cliente.unidade_atual)
         t0 = time.monotonic()
         for pagina, html in cliente.listar_caixa():
             brutos.append(html)
@@ -166,11 +173,12 @@ def caixa(
             ms = int((time.monotonic() - t0) * 1000)
             avisar("pagina", f"[página {pagina.numero + 1}/{paginas}] {len(pagina.processos)} processos "
                    f"· {len(processos)} de {total} lidos · {ms} ms",
+                   {"etapa": 2, "feitos": len(processos), "total": total},
                    pagina=pagina.numero + 1, paginas=paginas, na_pagina=len(pagina.processos),
                    lidos=len(processos), total=total, ms=ms, novos=novos)
             t0 = time.monotonic()
     except ErroSEI as e:
-        avisar("erro", f"falhou: {e}", mensagem=str(e))
+        avisar("erro", f"falhou: {e}", {"nivel": "erro", "estado": "falhou"}, mensagem=str(e))
         raise typer.Exit(1)
     finally:
         cliente.fechar()
@@ -189,10 +197,14 @@ def caixa(
     }, ensure_ascii=False, indent=1), encoding="utf-8")
     segundos = round(time.monotonic() - inicio, 1)
     avisar("fim", f"fim: {len(processos)} processos da caixa {cliente.unidade_atual} em {segundos} s, "
-           f"{cliente.requisicoes} requisições\n  lista: {arq_lista}\n  bruto: {arq_bruto}",
+           f"{cliente.requisicoes} requisições",
+           {"nivel": "ok" if confere else "erro", "estado": "fim" if confere else "falhou",
+            "feitos": len(processos), "total": total, "destino": str(pasta)},
            unidade=cliente.unidade_atual, lidos=len(processos), total=total, confere=confere,
            paginas=paginas, segundos=segundos, requisicoes=cliente.requisicoes,
            lista=str(arq_lista), bruto=str(arq_bruto))
+    if not eventos:
+        typer.echo(f"  lista: {arq_lista}\n  bruto: {arq_bruto}")
     if not confere:
         typer.echo(f"NÃO CONFERE: o SEI declara {total} registros e a leitura achou {len(processos)}. "
                    f"A caixa pode ter mudado durante a leitura; rode de novo.", err=True)
@@ -277,6 +289,17 @@ def arvore(
     registrar("inicio", processos=len(alvos), paralelo=paralelo)
     typer.echo(f"{len(alvos)} processos nesta rodada, {paralelo} sessões do SEI em paralelo")
     typer.echo("cada linha: [andamento] processo  resultado  documentos na árvore  requisições  tempo")
+    # A mesma linha de cada processo vai para o diário, que o painel web lê.
+    diario = Diario("omnius", cfg.logs, eco=False, tarefa=f"Árvore de {len(alvos)} processos",
+                    caixa=cfg.sei_unidade, caixa_padrao=UNIDADE_PADRAO, unidade="processos")
+    diario.inicio(f"{len(alvos)} processos nesta rodada, {paralelo} sessões do SEI em paralelo",
+                  feitos=0, total=len(alvos))
+    parou = True
+
+    def dizer(i: int, texto: str, nivel: str = "info") -> None:
+        typer.echo(texto)
+        diario.diga(texto, nivel=nivel, feitos=i, total=len(alvos), erros=contagem["erro"])
+
     executor = ThreadPoolExecutor(max_workers=paralelo)
     futuros = [executor.submit(coletar, n) for n in alvos]
     try:
@@ -289,7 +312,7 @@ def arvore(
             if erro:  # registra e segue; erros seguidos param a rodada
                 banco.marcar(num, "erro", ms=ms, requisicoes=req, erro=erro)
                 registrar("processo", numero=num, status="erro", ms=ms, req=req, erro=erro)
-                typer.echo(f"[{i}/{len(alvos)}] {num} ERRO {erro}")
+                dizer(i, f"[{i}/{len(alvos)}] {num} ERRO {erro}", "erro")
                 erros_seguidos += 1
                 if erros_seguidos >= max_erros_seguidos:
                     typer.echo(f"parando: {erros_seguidos} erros seguidos", err=True)
@@ -301,14 +324,15 @@ def arvore(
             if arv is None:
                 banco.marcar(num, "nao_encontrado", ms=ms, requisicoes=req)
                 registrar("processo", numero=num, status="nao_encontrado", ms=ms, req=req)
-                typer.echo(f"[{i}/{len(alvos)}] {num} não encontrado")
+                dizer(i, f"[{i}/{len(alvos)}] {num} não encontrado", "aviso")
                 continue
             _salvar_brutos(cfg, num, arv.paginas)
             banco.gravar_arvore(num, arv, ms, req)
             registrar("processo", numero=num, status="ok", docs=len(arv.documentos),
                       esperados=arv.esperados, ms=ms, req=req)
             aviso = "" if len(arv.documentos) == arv.esperados else f" (pastas declaram {arv.esperados})"
-            typer.echo(f"[{i}/{len(alvos)}] {num} ok {len(arv.documentos)} docs{aviso} {req} req {ms} ms")
+            dizer(i, f"[{i}/{len(alvos)}] {num} ok {len(arv.documentos)} docs{aviso} {req} req {ms} ms")
+        parou = False
     finally:
         for f in futuros:
             f.cancel()
@@ -318,6 +342,8 @@ def arvore(
         duracao = int(time.monotonic() - inicio)
         registrar("fim", segundos=duracao, contagem=banco.contagem())
         typer.echo(f"fim da rodada em {duracao} s; situação geral: {banco.contagem()}")
+        diario.fim(f"fim da rodada em {duracao} s" + (" (interrompida)" if parou else ""), ok=not parou,
+                   erros=contagem["erro"])
         banco.fechar()
 
 
@@ -409,6 +435,10 @@ def documentos(
     typer.echo(f"{len(alvos)} processos, {paralelo} sessões do SEI em paralelo"
                + (", sem digitalizações" if sem_digitalizacao else ""))
     typer.echo("cada linha: [andamento] processo  baixados de N na árvore  {situação: quantos}  tempo")
+    diario = Diario("omnius", cfg.logs, eco=False, tarefa=f"Documentos de {len(alvos)} processos",
+                    caixa=cfg.sei_unidade, caixa_padrao=UNIDADE_PADRAO, unidade="processos",
+                    destino=str(cfg.dados / "documentos"))
+    diario.inicio(f"{len(alvos)} processos, {paralelo} sessões do SEI em paralelo", feitos=0, total=len(alvos))
     inicio = ultimo_resumo = time.monotonic()
     total: dict[str, int] = {}
     erros = 0
@@ -434,6 +464,7 @@ def documentos(
                 erros += 1
                 registrar("documentos", numero=num, status="erro", erro=erro)
                 typer.echo(f"[{i}/{len(alvos)}] {num} ERRO {erro}")
+                diario.diga(f"[{i}/{len(alvos)}] {num} ERRO {erro}", nivel="erro", feitos=i, total=len(alvos), erros=erros)
                 continue
             banco.gravar_arquivos(num, arquivos)
             sel = [a for a in arquivos if a.selecionado]
@@ -444,7 +475,11 @@ def documentos(
             registrar("documentos", numero=num, status="ok", arvore=len(arquivos),
                       baixados=len(sel), situacao=situacao, ms=ms)
             typer.echo(f"[{i}/{len(alvos)}] {num} {len(sel)} de {len(arquivos)} docs {situacao} {ms} ms")
+            diario.diga(f"[{i}/{len(alvos)}] {num} {len(sel)} de {len(arquivos)} docs {situacao} {ms} ms",
+                        feitos=i, total=len(alvos), erros=erros, contadores=dict(total))
         typer.echo(f"fim: {len(alvos)} processos em {_duracao(time.monotonic() - inicio)}")
+        diario.fim(f"fim: {len(alvos)} processos em {_duracao(time.monotonic() - inicio)}",
+                   feitos=len(alvos), total=len(alvos), erros=erros)
     finally:
         for f in futuros:
             f.cancel()
