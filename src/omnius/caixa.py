@@ -26,7 +26,7 @@ class TelaInesperada(Exception):
 @dataclass
 class Processo:
     id: str      # id_procedimento do SEI
-    numero: str  # com a máscara, como o SEI mostra: 02126.001683/2026-79
+    numero: str  # com a máscara, como o SEI mostra: 99999.000001/2026-00
 
 
 @dataclass
