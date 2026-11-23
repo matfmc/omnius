@@ -37,6 +37,8 @@ Campos de um evento:
     destino   onde a rodada está salvando
     sem_sinal_apos  segundos de silêncio até o painel avisar "sem sinal" (padrão 180)
     chamador, rodada_chamador   quem chamou este programa (preenchido aqui; ver abaixo)
+    sem_linha     True quando o evento só atualiza os números (uma exportação com milhares de
+                  itens, por exemplo): o painel move a barra, mas não põe a linha no terminal
     eco_do_motor  True quando o agente só repete o que o motor já contou: o painel aproveita
                   os números e as etapas, mas não mostra a linha duas vezes
 
