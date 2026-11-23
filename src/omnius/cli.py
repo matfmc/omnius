@@ -277,13 +277,24 @@ def arvore(
     pausa: Annotated[Optional[float], typer.Option(help="Segundos entre requisições (padrão: OMNIUS_PAUSA).")] = None,
     max_erros_seguidos: Annotated[int, typer.Option(help="Para a rodada após tantos erros seguidos.")] = 5,
     paralelo: Annotated[int, typer.Option(help="Sessões do SEI trabalhando ao mesmo tempo.")] = 1,
+    lista: Annotated[Optional[Path], typer.Option(
+        help="Arquivo com um processo por linha. Só vai ao SEI o que ainda não tem árvore (ou está em --refazer).")] = None,
+    resumido: Annotated[bool, typer.Option(
+        help="Na janela, uma linha de andamento que se atualiza, em vez de uma linha por processo.")] = False,
 ) -> None:
-    """Pesquisa cada processo do GAIJUL no SEI e grava a árvore de documentos."""
+    """Pesquisa cada processo no SEI (do GAIJUL, de --numero ou de --lista) e grava a árvore de documentos."""
     cfg = _config_sei("arvore")
     banco = Banco(cfg.banco)
     registrar = Registro(cfg)
 
-    if numero:
+    if lista:
+        pedidos = list(dict.fromkeys(
+            n for n in ("".join(c for c in l if c.isdigit()) for l in lista.read_text(encoding="utf-8-sig").splitlines()) if n))
+        banco.importar(pedidos)
+        status = dict(banco.con.execute("SELECT numero, status FROM processo"))
+        alvos = [n for n in pedidos if status.get(n) != "ok" or "ok" in (refazer or [])]
+        typer.echo(f"lista com {len(pedidos)} processos: {len(pedidos) - len(alvos)} já têm árvore, {len(alvos)} a coletar")
+    elif numero:
         alvos = [n for n in ("".join(c for c in x if c.isdigit()) for x in numero) if n]
         banco.importar(alvos)
     elif amostra:
@@ -344,9 +355,10 @@ def arvore(
 
     registrar("inicio", processos=len(alvos), paralelo=paralelo)
     typer.echo(f"{len(alvos)} processos nesta rodada, {paralelo} sessões do SEI em paralelo")
-    typer.echo("cada linha: [andamento] processo  resultado  documentos na árvore  requisições  tempo")
+    if not resumido:
+        typer.echo("cada linha: [andamento] processo  resultado  documentos na árvore  requisições  tempo")
     # A mesma linha de cada processo vai para o diário, que o painel web lê.
-    diario = Diario("omnius", cfg.logs, eco=False, tarefa=f"Árvore de {len(alvos)} processos",
+    diario = Diario("omnius", cfg.logs, eco=resumido, tarefa=f"Árvore de {len(alvos)} processos",
                     caixa=cfg.sei_unidade, caixa_padrao=UNIDADE_PADRAO, unidade="processos")
     diario.inicio(f"{len(alvos)} processos nesta rodada, {paralelo} sessões do SEI em paralelo",
                   feitos=0, total=len(alvos), config=_retrato_config(
@@ -355,8 +367,15 @@ def arvore(
     parou = True
 
     def dizer(i: int, texto: str, nivel: str = "info") -> None:
-        typer.echo(texto)
-        diario.diga(texto, nivel=nivel, feitos=i, total=len(alvos), erros=contagem["erro"])
+        campos = dict(feitos=i, total=len(alvos), erros=contagem["erro"],
+                      contadores={"abertos": contagem["ok"], "não encontrados": contagem["nao_encontrado"]})
+        if not resumido:
+            typer.echo(texto)
+            diario.diga(texto, eco=False, nivel=nivel, **campos)
+        elif nivel == "info":   # o que deu certo ocupa uma linha só, que se atualiza
+            diario.andamento(texto, **campos)
+        else:                   # erro e não encontrado ficam na janela
+            diario.diga(texto, nivel=nivel, **campos)
 
     executor = ThreadPoolExecutor(max_workers=paralelo)
     futuros = [executor.submit(coletar, n) for n in alvos]
@@ -364,7 +383,7 @@ def arvore(
         for i, fut in enumerate(as_completed(futuros), 1):
             num, arv, erro, ms, req = fut.result()
             contagem["erro" if erro else "nao_encontrado" if arv is None else "ok"] += 1
-            if i == len(alvos) or time.monotonic() - ultimo_resumo >= 20:
+            if not resumido and (i == len(alvos) or time.monotonic() - ultimo_resumo >= 20):
                 typer.echo(resumo(i))
                 ultimo_resumo = time.monotonic()
             if erro:  # registra e segue; erros seguidos param a rodada
@@ -399,8 +418,10 @@ def arvore(
             c.fechar()
         duracao = int(time.monotonic() - inicio)
         registrar("fim", segundos=duracao, contagem=banco.contagem())
-        typer.echo(f"fim da rodada em {duracao} s; situação geral: {banco.contagem()}")
-        diario.fim(f"fim da rodada em {duracao} s" + (" (interrompida)" if parou else ""), ok=not parou,
+        if not resumido:
+            typer.echo(f"fim da rodada em {duracao} s; situação geral: {banco.contagem()}")
+        diario.fim(f"fim da rodada em {duracao} s: {contagem['ok']} abertos, {contagem['nao_encontrado']} não "
+                   f"encontrados, {contagem['erro']} erros" + (" (interrompida)" if parou else ""), ok=not parou,
                    erros=contagem["erro"])
         banco.fechar()
 

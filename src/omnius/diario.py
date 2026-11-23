@@ -37,6 +37,8 @@ Campos de um evento:
     destino   onde a rodada está salvando
     sem_sinal_apos  segundos de silêncio até o painel avisar "sem sinal" (padrão 180)
     chamador, rodada_chamador   quem chamou este programa (preenchido aqui; ver abaixo)
+    eco_do_motor  True quando o agente só repete o que o motor já contou: o painel aproveita
+                  os números e as etapas, mas não mostra a linha duas vezes
 
 Um programa que serve de motor a outro (o Omnius, chamado pelo Agamemnon) grava o próprio
 diário. Para o painel saber de quem é o trabalho, quem chama passa `diario.para_filho()` no

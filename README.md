@@ -72,7 +72,7 @@ uv run omnius --help
 | `config` | Mostra a configuração em vigor, sem segredos, e a publica para o painel web |
 | `login` | Testa o login e a troca para a caixa em uso |
 | `caixa` | Lista os processos abertos na caixa (Controle de Processos), sem abrir nenhum; `--eventos` dá a saída em JSONL |
-| `arvore` | Pesquisa os processos e grava a árvore (`--paralelo`, `--refazer erro`, `--numero`) |
+| `arvore` | Pesquisa os processos e grava a árvore (`--paralelo`, `--refazer erro`, `--numero`, `--lista arquivo`, `--resumido`) |
 | `reprocessar` | Relê as árvores guardadas, sem ir ao SEI, depois de mudar a leitura ou a classificação |
 | `validar` | Relatório da coleta das árvores em `dados/relatorios/` |
 | `documentos` | Baixa as peças selecionadas (`--todos`, `--lista`, `--sem-digitalizacao`, `--limite-mb`, `--paralelo`) |
@@ -101,7 +101,14 @@ configuração em vigor. Todo comando que vai ao SEI (e o `omnius config`) grava
 `logs/motor.json` com a configuração geral, sem segredos: do login, só se está guardado.
 Quando um agente o chama, o trabalho aparece no cartão do agente.
 
-Na janela, `omnius caixa` mostra uma linha só, que se atualiza a cada página.
+Na janela, `omnius caixa` mostra uma linha só, que se atualiza a cada página; `omnius arvore
+--resumido` faz o mesmo por processo e deixa na janela só erros e não encontrados.
+
+`omnius arvore --lista arquivo` coleta os processos de um arquivo (um por linha) e é
+retomável: o que já tem árvore não volta ao SEI. Em 23/11/2026, 1.983 processos pela caixa
+Auto de Infração, com 8 sessões, levaram 4 min 32 s (~7 processos/s). Quatro das oito sessões
+tiveram o primeiro login recusado ("navegador precisa ser atualizado") e entraram na segunda
+tentativa; os 4 processos que ficaram com erro vieram ao rodar de novo.
 
 ## Testes
 
