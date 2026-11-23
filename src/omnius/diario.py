@@ -13,8 +13,10 @@ Este arquivo é o contrato entre os programas e o painel. Cada projeto leva uma 
 
 `diga` escreve uma linha na janela (`17:30:31 texto`). `andamento` é para o que se repete
 muitas vezes: na janela, uma linha só, que se atualiza no lugar, com barra e porcentagem;
-assim a janela não vira uma lista sem fim. `detalhe` mostra, na linha de baixo da barra, o
-que está sendo feito agora (o documento que está baixando, por exemplo), sem mexer na barra. No arquivo `eventos-AAAA-MM-DD.jsonl` as duas
+assim a janela não vira uma lista sem fim. `detalhe` mostra, embaixo da barra, o que está
+sendo feito agora (o documento que está baixando, por exemplo), sem mexer na barra. Com
+`canal`, cada frente de trabalho (cada sessão do SEI) tem a sua linha fixa, em vez de todas
+disputarem a mesma. No arquivo `eventos-AAAA-MM-DD.jsonl` as duas
 gravam uma linha em JSON por chamada, e é esse arquivo que o painel lê.
 
 Só `texto` é obrigatório: sem números, a rodada aparece no painel apenas como terminal; com
@@ -40,6 +42,8 @@ Campos de um evento:
     chamador, rodada_chamador   quem chamou este programa (preenchido aqui; ver abaixo)
     sem_linha     True quando o evento só atualiza os números (uma exportação com milhares de
                   itens, por exemplo): o painel move a barra, mas não põe a linha no terminal
+    canal         a frente de trabalho que fala (o número da sessão do SEI): o painel mostra,
+                  no cartão, uma linha por canal com o que cada um faz agora
     eco_do_motor  True quando o agente só repete o que o motor já contou: o painel aproveita
                   os números e as etapas, mas não mostra a linha duas vezes
 
@@ -107,7 +111,8 @@ class Diario:
             self.fixos["rodada_chamador"] = os.environ.get(RODADA_CHAMADOR, "")
         self._aberta = False   # há um bloco de andamento (barra + detalhe) aberto na janela
         self._barra = ""       # a linha da barra, como foi desenhada da última vez
-        self._detalhe = ""     # a linha de baixo
+        self._desenhadas = 0   # quantas linhas de detalhe já ocupam a janela
+        self._detalhes: dict = {}   # as linhas de baixo, uma por canal (a sessão, por exemplo)
         _ligar_ansi()
         self._trava = threading.RLock()
 
@@ -121,18 +126,23 @@ class Diario:
     def _fechar_linha(self) -> None:
         """Deixa a barra e o detalhe como estão e põe o cursor abaixo deles."""
         if self._aberta:
-            print("\n" if self._detalhe else "", flush=True)
-            self._aberta, self._barra, self._detalhe = False, "", ""
+            print("\n" * self._desenhadas, flush=True)
+            self._aberta, self._barra, self._detalhes, self._desenhadas = False, "", {}, 0
 
     def _desenhar(self) -> None:
-        """Barra na primeira linha, detalhe na segunda; o cursor volta para a primeira."""
-        largura = shutil.get_terminal_size((100, 30)).columns - 1
+        """Barra na primeira linha e uma linha por canal embaixo; o cursor volta para a primeira."""
+        tamanho = shutil.get_terminal_size((100, 30))
+        largura = tamanho.columns - 1
         corta = lambda t: t if len(t) <= largura else t[:max(0, largura - 1)] + "…"
+        # Só o que cabe na janela: subir o cursor além da tela bagunçaria tudo.
+        linhas = [self._detalhes[c] for c in sorted(self._detalhes, key=str)][:max(0, tamanho.lines - 3)]
         saida = "\r\x1b[K" + corta(self._barra)
-        if self._detalhe:
-            saida += "\n\x1b[K" + corta(self._detalhe) + "\x1b[1A\r"
+        for linha in linhas:
+            saida += "\n\x1b[K" + corta(linha)
+        if linhas:
+            saida += f"\x1b[{len(linhas)}A\r"
         print(saida, end="", flush=True)
-        self._aberta = True
+        self._aberta, self._desenhadas = True, max(self._desenhadas, len(linhas))
 
     def _gravar(self, agora: datetime, texto: str, nivel: str, campos: dict) -> None:
         evento = {"ts": agora.isoformat(timespec="seconds"), "projeto": self.projeto, "rodada": self.rodada,
@@ -166,16 +176,17 @@ class Diario:
                 self._desenhar()
             self._gravar(agora, texto, "info", campos)
 
-    def detalhe(self, texto: str, **campos) -> None:
-        """O que está sendo feito agora, na linha de baixo da barra (que não se mexe). No
+    def detalhe(self, texto: str, *, canal=None, **campos) -> None:
+        """O que está sendo feito agora, embaixo da barra (que não se mexe). Cada `canal` tem a
+        sua linha fixa: com 8 sessões, são 8 linhas, e cada sessão atualiza só a dela. No
         arquivo, um evento por chamada, como qualquer outra linha."""
         with self._trava:
             agora = datetime.now()
             if self.eco and sys.stdout.isatty():
                 self._barra = self._barra or f"{agora:%H:%M:%S} em andamento"
-                self._detalhe = f"         {texto}"
+                self._detalhes[canal if canal is not None else ""] = f"         {texto}"
                 self._desenhar()
-            self._gravar(agora, texto, "info", campos)
+            self._gravar(agora, texto, "info", {**campos, "canal": canal})
 
     def inicio(self, texto: str, **campos) -> None:
         self.diga(texto, estado="inicio", **campos)

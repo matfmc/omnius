@@ -624,9 +624,9 @@ def documentos(
 
             def ao_baixar(a, n: int, de: int) -> None:
                 # Qual documento está indo: na janela, a linha que se atualiza; no painel, uma linha cada.
-                texto = f"sessão {sessao} · {num} · documento {n} de {de}: {a.titulo}"
+                texto = f"sessão {sessao:>2} · {num} · documento {n} de {de}: {a.titulo}"
                 if resumido:
-                    diario.detalhe(texto)   # embaixo da barra, que continua mostrando os processos
+                    diario.detalhe(texto, canal=sessao)   # cada sessão na sua linha, embaixo da barra
                 else:
                     diario.diga(texto, eco=False)
 
