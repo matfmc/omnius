@@ -1,8 +1,10 @@
-"""Download dos documentos que interessam de um processo e extração do texto.
+"""Download dos documentos de um processo e extração do texto.
 
-Seleção pelo título (classificar.SELECIONADAS) mais a digitalização dos processos
-de papel: os PDFs que vêm antes do "Termo de Encerramento de Trâmite Físico" são
-os volumes digitalizados, qualquer que seja o título que receberam.
+Quem chama escolhe a seleção:
+- "gaijul" (o padrão, usado pelo Patroclos): pelo título (classificar.SELECIONADAS) mais a
+  digitalização dos processos de papel: os PDFs que vêm antes do "Termo de Encerramento de
+  Trâmite Físico" são os volumes digitalizados, qualquer que seja o título que receberam;
+- "tudo" (usado pelo Agamemnon): todos os documentos da árvore.
 
 Cada processo vira uma pasta em dados/documentos/<processo>/ com o arquivo
 original, o texto (.txt) e um indice.json que lista a árvore inteira e o que foi
@@ -12,8 +14,10 @@ from __future__ import annotations
 
 import io
 import json
+import mimetypes
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -31,6 +35,8 @@ _SO_GEOMETRIA = re.compile(r"\bkml\b|\bkmz\b|arquivo coordenadas")
 logging.getLogger("pypdf").setLevel(logging.ERROR)
 # PDF com menos que isso de texto por página é tratado como imagem (precisa de OCR).
 MIN_CARACTERES_POR_PAGINA = 80
+SELECOES = ("gaijul", "tudo")
+_NOME_NO_CABECALHO = re.compile(r"""filename\*?=(?:UTF-8'')?["']?([^"';]+)""", re.I)
 
 
 @dataclass
@@ -46,6 +52,7 @@ class Arquivo:
     status: str | None = None  # ok | casca | sem_texto | restrito | grande | erro
     unidade: str | None = None  # unidade do SEI que conseguiu abrir o documento
     tipo: str | None = None  # html | pdf | outro
+    mime: str | None = None  # o content-type que o SEI mandou
     arquivo: str | None = None
     texto: str | None = None
     paginas: int | None = None
@@ -58,9 +65,12 @@ def numero_sei(titulo: str) -> str | None:
     return m[1] if m else None
 
 
-def selecionar(arv: Arvore, com_digitalizacao: bool = True) -> list[Arquivo]:
+def selecionar(arv: Arvore, com_digitalizacao: bool = True, selecao: str = "gaijul") -> list[Arquivo]:
     """A árvore inteira, marcando o que baixar e por quê. Sem `com_digitalizacao`,
-    os volumes digitalizados (grandes, de papel) ficam para depois."""
+    os volumes digitalizados (grandes, de papel) ficam para depois. Com `selecao="tudo"`,
+    todo documento entra; processo anexado fica listado, mas não é aberto."""
+    if selecao not in SELECOES:
+        raise ValueError(f"seleção desconhecida: {selecao} (use {', '.join(SELECOES)})")
     docs = arv.documentos
     encerramento = next((i for i, d in enumerate(docs)
                          if "tramite fisico" in normalizar(d.titulo)), None)
@@ -68,7 +78,10 @@ def selecionar(arv: Arvore, com_digitalizacao: bool = True) -> list[Arquivo]:
     for i, d in enumerate(docs):
         categoria = classificar(d.titulo)
         motivo = None
-        if _SO_GEOMETRIA.search(normalizar(d.titulo)):
+        if selecao == "tudo":
+            if d.tipo in ("DOCUMENTO", "DOCUMENTO_MOVIDO"):
+                motivo = "seleção tudo"
+        elif _SO_GEOMETRIA.search(normalizar(d.titulo)):
             pass  # KML e coordenadas do embargo: geometria, sem texto para extrair
         elif d.tipo == "DOCUMENTO" and categoria in SELECIONADAS:
             motivo = f"categoria {categoria}"
@@ -120,6 +133,7 @@ def _baixar(cliente: ClienteSEI, a: Arquivo, link: str, pasta: Path, limite: int
     `limite` (bytes), o que passar dele não é baixado: fica com status "grande",
     para a fase das digitalizações."""
     try:
+        nome = ""
         if limite:
             tipo, conteudo, tamanho = cliente.baixar_ate(link, limite)
             if not conteudo:
@@ -128,6 +142,9 @@ def _baixar(cliente: ClienteSEI, a: Arquivo, link: str, pasta: Path, limite: int
         else:
             r = cliente.baixar(link)
             tipo, conteudo = r.headers.get("content-type", "").lower(), r.content
+            m = _NOME_NO_CABECALHO.search(r.headers.get("content-disposition", ""))
+            nome = m[1] if m else ""
+        a.mime = tipo.split(";")[0].strip() or None
         base = f"{a.ordem:03d}-{a.sei or a.id_documento}"
         if "pdf" in tipo:
             a.tipo, a.arquivo = "pdf", f"{base}.pdf"
@@ -147,8 +164,10 @@ def _baixar(cliente: ClienteSEI, a: Arquivo, link: str, pasta: Path, limite: int
                 a.status = "ok"
             a.caracteres = len(texto)
         else:
+            # Extensão pelo nome que o SEI manda ou, sem ele, pelo tipo; .bin só em último caso.
+            extensao = Path(nome).suffix.lower() or mimetypes.guess_extension(a.mime or "") or ".bin"
             a.tipo, a.status = "outro", "ok"
-            a.arquivo = f"{base}.bin"
+            a.arquivo = f"{base}{extensao}"
             (pasta / a.arquivo).write_bytes(conteudo)
             texto = ""
         if texto:
@@ -162,17 +181,19 @@ def _baixar(cliente: ClienteSEI, a: Arquivo, link: str, pasta: Path, limite: int
 def baixar_processo(cliente: ClienteSEI, numero: str, pasta: Path,
                     unidades_extra: list[str] | None = None,
                     com_digitalizacao: bool = True, limite: int | None = None,
-                    somente: set[str] | None = None) -> list[Arquivo]:
+                    somente: set[str] | None = None, selecao: str = "gaijul",
+                    ao_baixar: Callable[[Arquivo, int, int], None] | None = None) -> list[Arquivo]:
     """Baixa os documentos selecionados na unidade atual. Os que vierem restritos
     são tentados nas `unidades_extra`, em ordem: o documento restrito só abre nas
     unidades por onde o processo passou. No fim, volta à unidade de origem.
     Com `somente`, só vão ao SEI as categorias listadas; as outras selecionadas
-    ficam sem status, para uma rodada posterior."""
+    ficam sem status, para uma rodada posterior. `ao_baixar(arquivo, n, total)` é chamado
+    antes de cada documento ir ao SEI, para quem acompanha ver qual está indo."""
     arv = cliente.abrir_processo(numero)
     if arv is None:
         raise LookupError("processo não encontrado na pesquisa")
     pasta.mkdir(parents=True, exist_ok=True)
-    arquivos = selecionar(arv, com_digitalizacao)
+    arquivos = selecionar(arv, com_digitalizacao, selecao)
     origem = cliente.unidade_atual
     # Rebaixa (fase 2): o que já veio com texto na rodada anterior não volta ao SEI.
     anterior = pasta / "indice.json"
@@ -183,11 +204,15 @@ def baixar_processo(cliente: ClienteSEI, numero: str, pasta: Path,
         for a in arquivos:
             d = feitos.get(a.id_documento)
             if a.selecionado and d:
-                for campo in ("status", "tipo", "arquivo", "texto", "paginas", "caracteres", "unidade"):
+                for campo in ("status", "tipo", "mime", "arquivo", "texto", "paginas", "caracteres", "unidade"):
                     if hasattr(a, campo) and campo in d:
                         setattr(a, campo, d[campo])
 
     def tentar(nos: dict, unidade: str) -> None:
+        a_baixar = [a for a in arquivos if a.selecionado and a.status in (None, "restrito")
+                    and not (somente and a.categoria not in somente)
+                    and (no := nos.get(a.id_documento)) is not None and no.acessivel and no.src]
+        n = 0
         for a in arquivos:
             if not a.selecionado or a.status not in (None, "restrito"):
                 continue
@@ -201,6 +226,9 @@ def baixar_processo(cliente: ClienteSEI, numero: str, pasta: Path,
                 a.status, a.erro = "erro", "documento sem link de conteúdo"
                 continue
             a.unidade = unidade
+            if ao_baixar:
+                n += 1
+                ao_baixar(a, n, len(a_baixar))
             _baixar(cliente, a, no.src, pasta, limite)
 
     tentar({d.id: d for d in arv.documentos}, origem)

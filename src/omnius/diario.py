@@ -47,7 +47,8 @@ diário. Para o painel saber de quem é o trabalho, quem chama passa `diario.par
 ambiente do processo filho; o `Diario` do filho lê essas variáveis sozinho.
 
 Gravar o diário nunca derruba o trabalho: se o arquivo não puder ser escrito, a linha sai só
-na tela.
+na tela. Pode ser usado de várias threads ao mesmo tempo (várias sessões do SEI): cada chamada
+escreve a linha inteira, sem misturar com a de outra.
 """
 from __future__ import annotations
 
@@ -55,6 +56,7 @@ import json
 import os
 import shutil
 import sys
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -88,6 +90,7 @@ class Diario:
             self.fixos["chamador"] = os.environ[CHAMADOR]
             self.fixos["rodada_chamador"] = os.environ.get(RODADA_CHAMADOR, "")
         self._aberta = 0   # tamanho da linha de andamento ainda aberta na janela
+        self._trava = threading.RLock()
 
     def para_filho(self) -> dict[str, str]:
         """Variáveis de ambiente para um programa chamado por este: o diário dele passa a
@@ -116,22 +119,24 @@ class Diario:
 
     def diga(self, texto: str, *, nivel: str = "info", eco: bool | None = None, **campos) -> None:
         """Uma linha na janela e um evento no arquivo."""
-        agora = datetime.now()
-        if self.eco if eco is None else eco:
-            self._fechar_linha()
-            print(f"{agora:%H:%M:%S} {texto}", flush=True)
-        self._gravar(agora, texto, nivel, campos)
+        with self._trava:
+            agora = datetime.now()
+            if self.eco if eco is None else eco:
+                self._fechar_linha()
+                print(f"{agora:%H:%M:%S} {texto}", flush=True)
+            self._gravar(agora, texto, nivel, campos)
 
     def andamento(self, texto: str, **campos) -> None:
         """Para o que se repete: na janela, a mesma linha se atualiza no lugar; no arquivo,
         um evento por chamada. Fora de um terminal (saída redirecionada), nada vai à tela."""
-        agora = datetime.now()
-        if self.eco and sys.stdout.isatty():
-            largura = shutil.get_terminal_size((100, 30)).columns - 1
-            linha = linha_de_andamento(f"{agora:%H:%M:%S}", texto, campos.get("feitos"), campos.get("total"), largura)
-            print("\r" + linha + " " * max(0, self._aberta - len(linha)), end="", flush=True)
-            self._aberta = len(linha)
-        self._gravar(agora, texto, "info", campos)
+        with self._trava:
+            agora = datetime.now()
+            if self.eco and sys.stdout.isatty():
+                largura = shutil.get_terminal_size((100, 30)).columns - 1
+                linha = linha_de_andamento(f"{agora:%H:%M:%S}", texto, campos.get("feitos"), campos.get("total"), largura)
+                print("\r" + linha + " " * max(0, self._aberta - len(linha)), end="", flush=True)
+                self._aberta = len(linha)
+            self._gravar(agora, texto, "info", campos)
 
     def inicio(self, texto: str, **campos) -> None:
         self.diga(texto, estado="inicio", **campos)

@@ -550,8 +550,17 @@ def documentos(
     lista: Annotated[Optional[Path], typer.Option(help="Arquivo com um processo por linha (ex.: fase 2).")] = None,
     categoria: Annotated[Optional[list[str]], typer.Option(
         help="Só baixa estas categorias (repetível), nos processos em que ainda faltam.")] = None,
+    selecao: Annotated[str, typer.Option(
+        help="O que baixar de cada processo: gaijul (padrão, a seleção do Patroclos) ou tudo.")] = "gaijul",
+    sem_unidades_extra: Annotated[bool, typer.Option(
+        help="Não tenta o documento sem acesso em outras caixas (SEI_UNIDADES_EXTRA): fica 'restrito'.")] = False,
+    resumido: Annotated[bool, typer.Option(
+        help="Na janela, uma linha de andamento que se atualiza, em vez de uma linha por processo.")] = False,
 ) -> None:
     """Baixa os documentos selecionados dos processos da amostra (ou de --todos, --numero ou --lista)."""
+    if selecao not in documentos_mod.SELECOES:
+        typer.echo(f"seleção desconhecida: {selecao} (use {', '.join(documentos_mod.SELECOES)})", err=True)
+        raise typer.Exit(1)
     cfg = _config_sei("documentos")
     banco = Banco(cfg.banco)
     registrar = Registro(cfg)
@@ -611,8 +620,18 @@ def documentos(
                 cliente.login()
                 local.cliente = cliente
             pasta = cfg.dados / "documentos" / num
-            args = (cliente, num, pasta, cfg.sei_unidades_extra, not sem_digitalizacao,
-                    int(limite_mb * 2**20) or None, set(categoria or []) or None)
+            sessao = clientes.index(cliente) + 1
+
+            def ao_baixar(a, n: int, de: int) -> None:
+                # Qual documento está indo: na janela, a linha que se atualiza; no painel, uma linha cada.
+                texto = f"sessão {sessao} · {num} · documento {n} de {de}: {a.titulo}"
+                if resumido:
+                    diario.andamento(texto, sem_linha=False)
+                else:
+                    diario.diga(texto, eco=False)
+
+            args = (cliente, num, pasta, [] if sem_unidades_extra else cfg.sei_unidades_extra, not sem_digitalizacao,
+                    int(limite_mb * 2**20) or None, set(categoria or []) or None, selecao, ao_baixar)
             try:
                 arquivos = documentos_mod.baixar_processo(*args)
             except SessaoExpirada:
@@ -624,8 +643,10 @@ def documentos(
 
     typer.echo(f"{len(alvos)} processos, {paralelo} sessões do SEI em paralelo"
                + (", sem digitalizações" if sem_digitalizacao else ""))
-    typer.echo("cada linha: [andamento] processo  baixados de N na árvore  {situação: quantos}  tempo")
-    diario = Diario("omnius", cfg.logs, eco=False, tarefa=f"Documentos de {len(alvos)} processos",
+    typer.echo(f"seleção: {selecao}" + ("; sem tentar outras caixas" if sem_unidades_extra else ""))
+    if not resumido:
+        typer.echo("cada linha: [andamento] processo  baixados de N na árvore  {situação: quantos}  tempo")
+    diario = Diario("omnius", cfg.logs, eco=resumido, tarefa=f"Documentos de {len(alvos)} processos",
                     caixa=cfg.sei_unidade, caixa_padrao=UNIDADE_PADRAO, unidade="processos",
                     destino=str(cfg.dados / "documentos"))
     diario.inicio(f"{len(alvos)} processos, {paralelo} sessões do SEI em paralelo", feitos=0, total=len(alvos),
@@ -641,7 +662,7 @@ def documentos(
         for i, fut in enumerate(as_completed(futuros), 1):
             num, arquivos, erro, ms = fut.result()
             soma_ms += ms
-            if i == len(alvos) or time.monotonic() - ultimo_resumo >= 20:
+            if not resumido and (i == len(alvos) or time.monotonic() - ultimo_resumo >= 20):
                 taxa = i / (time.monotonic() - inicio)
                 falta = (len(alvos) - i) / taxa if taxa else 0
                 docs = ", ".join(f"{k} {v:,}" for k, v in sorted(total.items(), key=lambda x: -x[1]))
@@ -655,8 +676,10 @@ def documentos(
             if erro:
                 erros += 1
                 registrar("documentos", numero=num, status="erro", erro=erro)
-                typer.echo(f"[{i}/{len(alvos)}] {num} ERRO {erro}")
-                diario.diga(f"[{i}/{len(alvos)}] {num} ERRO {erro}", nivel="erro", feitos=i, total=len(alvos), erros=erros)
+                if not resumido:
+                    typer.echo(f"[{i}/{len(alvos)}] {num} ERRO {erro}")
+                diario.diga(f"[{i}/{len(alvos)}] {num} ERRO {erro}", nivel="erro", eco=resumido or None,
+                            feitos=i, total=len(alvos), erros=erros)
                 continue
             banco.gravar_arquivos(num, arquivos)
             sel = [a for a in arquivos if a.selecionado]
@@ -666,10 +689,14 @@ def documentos(
                 total[a.status] = total.get(a.status, 0) + 1
             registrar("documentos", numero=num, status="ok", arvore=len(arquivos),
                       baixados=len(sel), situacao=situacao, ms=ms)
-            typer.echo(f"[{i}/{len(alvos)}] {num} {len(sel)} de {len(arquivos)} docs {situacao} {ms} ms")
-            diario.diga(f"[{i}/{len(alvos)}] {num} {len(sel)} de {len(arquivos)} docs {situacao} {ms} ms",
-                        feitos=i, total=len(alvos), erros=erros, contadores=dict(total))
-        typer.echo(f"fim: {len(alvos)} processos em {_duracao(time.monotonic() - inicio)}")
+            linha = f"[{i}/{len(alvos)}] {num} {len(sel)} de {len(arquivos)} docs {situacao} {ms} ms"
+            if resumido:
+                diario.andamento(linha, feitos=i, total=len(alvos), erros=erros, contadores=dict(total))
+            else:
+                typer.echo(linha)
+                diario.diga(linha, feitos=i, total=len(alvos), erros=erros, contadores=dict(total))
+        if not resumido:
+            typer.echo(f"fim: {len(alvos)} processos em {_duracao(time.monotonic() - inicio)}")
         diario.fim(f"fim: {len(alvos)} processos em {_duracao(time.monotonic() - inicio)}",
                    feitos=len(alvos), total=len(alvos), erros=erros)
     finally:
