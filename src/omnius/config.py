@@ -8,6 +8,9 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 RAIZ = Path(__file__).resolve().parents[2]
+# Caixa (unidade do SEI) em que o Omnius navega quando nada é informado. Outra caixa
+# só por escolha explícita (--unidade ou SEI_UNIDADE), e o comando avisa do risco.
+UNIDADE_PADRAO = "Auto de Infração"
 
 
 @dataclass(frozen=True)
@@ -30,13 +33,14 @@ class Config:
         return RAIZ / "logs"
 
 
-def carregar() -> Config:
+def carregar(unidade: str | None = None) -> Config:
+    """`unidade` (a opção --unidade) vence o SEI_UNIDADE do .env, que vence o padrão."""
     load_dotenv(RAIZ / ".env")
     return Config(
         sei_url=(os.getenv("SEI_URL") or "https://icmbio.sei.gov.br").rstrip("/"),
         sei_usuario=os.getenv("SEI_USUARIO", ""),
         sei_senha=os.getenv("SEI_SENHA", ""),
-        sei_unidade=os.getenv("SEI_UNIDADE") or "EJUNI",
+        sei_unidade=unidade or os.getenv("SEI_UNIDADE") or UNIDADE_PADRAO,
         sei_unidades_extra=[u.strip() for u in (os.getenv("SEI_UNIDADES_EXTRA") or "").split(",")
                             if u.strip()],
         gaijul_dsn=os.getenv("GAIJUL_DATABASE_URL", ""),

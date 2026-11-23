@@ -1,4 +1,4 @@
-"""Cliente HTTP do SEI: login, unidade, pesquisa rápida e árvore do processo.
+"""Cliente HTTP do SEI: login, unidade, controle de processos, pesquisa rápida e árvore.
 
 O mapa das telas está em docs/reconhecimento-sei.md. Todo link do SEI leva um
 infra_hash calculado pelo servidor, então o cliente só segue links que as
@@ -9,12 +9,13 @@ from __future__ import annotations
 import re
 import ssl
 import time
-from urllib.parse import urlencode, urljoin
+from collections.abc import Iterator
+from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 
 import httpx
 from selectolax.lexbor import LexborHTMLParser as HTMLParser, LexborNode as Node
 
-from . import arvore
+from . import arvore, caixa
 from .config import Config
 
 LOGIN = "/sip/login.php?sigla_orgao_sistema=ICMBio&sigla_sistema=SEI&infra_url=L3NlaS8="
@@ -29,6 +30,10 @@ class ErroSEI(Exception):
 
 class SessaoExpirada(ErroSEI):
     pass
+
+
+class AcaoRecusada(ErroSEI):
+    """A sessão está restrita (ver `ClienteSEI.restringir`) e o pedido saía do permitido."""
 
 
 def formatar_processo(numero: str) -> str:
@@ -92,7 +97,9 @@ class ClienteSEI:
         )
         self.acao_pesquisa: str | None = None
         self.link_unidade: str | None = None
+        self.link_controle: str | None = None
         self.unidade_atual: str | None = None
+        self.acoes_permitidas: set[str] | None = None
         self.requisicoes = 0
 
     def fechar(self) -> None:
@@ -104,6 +111,7 @@ class ClienteSEI:
                verificar_sessao: bool = True) -> tuple[httpx.Response, str]:
         """GET (ou POST, com `dados`) com pausa e novas tentativas em falha de rede ou 5xx."""
         url = urljoin(self.base, url)
+        self._conferir(url)
         for tentativa in range(TENTATIVAS):
             if self.pausa:
                 time.sleep(self.pausa)
@@ -130,6 +138,19 @@ class ClienteSEI:
             raise SessaoExpirada("o SEI voltou para a tela de login")
         return r, texto
 
+    def restringir(self, acoes: set[str]) -> None:
+        """Daqui em diante a sessão só pede estas ações do SEI (o `acao=` da URL).
+        Qualquer outro pedido é recusado antes de sair para a rede."""
+        self.acoes_permitidas = set(acoes)
+
+    def _conferir(self, url: str) -> None:
+        if self.acoes_permitidas is None:
+            return
+        acao = parse_qs(urlsplit(url).query).get("acao", [""])[0]
+        if acao not in self.acoes_permitidas:
+            raise AcaoRecusada(f"pedido recusado: a sessão só pode {sorted(self.acoes_permitidas)}, "
+                               f"e este era '{acao or urlsplit(url).path}'")
+
     # -- Sessão ----------------------------------------------------------------
 
     def login(self) -> None:
@@ -137,7 +158,8 @@ class ClienteSEI:
             raise ErroSEI("SEI_USUARIO ou SEI_SENHA vazio no .env: preencha no 1Password "
                           "(item omnius, seção dev) e rode montar-env.ps1")
         self.http.cookies.clear()
-        self.acao_pesquisa = self.link_unidade = self.unidade_atual = None
+        self.acao_pesquisa = self.link_unidade = self.link_controle = self.unidade_atual = None
+        self.acoes_permitidas = None
 
         r, texto = self._pedir(self.cfg.sei_url + LOGIN, verificar_sessao=False)
         form = HTMLParser(texto).css_first("#frmLogin")
@@ -160,6 +182,9 @@ class ClienteSEI:
         form = pagina.css_first("#frmProtocoloPesquisaRapida")
         if form is not None:
             self.acao_pesquisa = form.attributes.get("action")
+        controle = pagina.css_first('a[link="procedimento_controlar"]')
+        if controle is not None:
+            self.link_controle = controle.attributes.get("href")
         unidade = pagina.css_first("#lnkInfraUnidade")
         if unidade is not None:
             # O texto do link é a sigla; o title é a descrição (igual à sigla só às vezes).
@@ -191,6 +216,34 @@ class ClienteSEI:
         if self.unidade_atual != sigla:
             raise ErroSEI(f"a troca para {sigla} não pegou: unidade atual {self.unidade_atual}")
 
+    # -- Caixa -----------------------------------------------------------------
+
+    def listar_caixa(self) -> Iterator[tuple[caixa.Pagina, str]]:
+        """Controle de Processos da unidade atual, página a página: gera (página lida,
+        HTML bruto). Não abre processo nenhum: a sessão fica restrita a essa tela e
+        recusa qualquer outro pedido até o próximo login."""
+        if not self.link_controle:
+            raise SessaoExpirada("sem sessão: faça o login antes")
+        self.restringir({"procedimento_controlar"})
+        _, texto = self._pedir(self.link_controle)
+        while True:
+            try:
+                pagina = caixa.ler_pagina(texto)
+            except caixa.TelaInesperada as e:
+                raise ErroSEI(str(e)) from e
+            yield pagina, texto
+            proxima = pagina.numero + 1
+            if proxima >= pagina.paginas:
+                return
+            # O mesmo que o botão "próxima página": reenvia o formulário da tela com a
+            # página pedida (infraAcaoPaginar).
+            form = HTMLParser(texto).css_first(caixa.FORMULARIO)
+            campos = _campos(form)
+            campos["hdnDetalhadoPaginaAtual"] = str(proxima)
+            _, texto = self._pedir(form.attributes.get("action") or "", campos)
+            if caixa.ler_pagina(texto).numero != proxima:
+                raise ErroSEI(f"pedi a página {proxima + 1} do controle de processos e o SEI devolveu outra")
+
     # -- Processo --------------------------------------------------------------
 
     def baixar(self, link: str) -> httpx.Response:
@@ -203,6 +256,7 @@ class ClienteSEI:
         conteúdo, tamanho); conteúdo vazio quando passou do limite (o tamanho vem do
         cabeçalho ou do que já tinha chegado)."""
         url = urljoin(self.base, link)
+        self._conferir(url)
         if self.pausa:
             time.sleep(self.pausa)
         with self.http.stream("GET", url) as r:

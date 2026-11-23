@@ -1,6 +1,8 @@
 """Linha de comando do Omnius: navega no SEI e coleta os processos.
 
+    omnius --unidade SIGLA <comando>   escolhe a caixa (padrão: Auto de Infração)
     omnius login                       testa o login e a troca para a unidade
+    omnius caixa                       lista os processos abertos na caixa, sem abrir nenhum
     omnius arvore --limite 200         coleta as árvores dos processos pendentes
     omnius reprocessar                 relê as árvores guardadas, sem ir ao SEI
     omnius validar                     relatório de conferência em dados/relatorios/
@@ -13,8 +15,11 @@ processo na tela e o mesmo evento em JSONL em logs/.
 
 from __future__ import annotations
 
+import dataclasses
+import getpass
 import gzip
 import json
+import sys
 import threading
 import time
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
@@ -29,7 +34,7 @@ from . import classificar as classificar_mod
 from . import documentos as documentos_mod
 from . import gaijul, relatorio
 from . import ocr as ocr_mod
-from .config import Config, carregar
+from .config import UNIDADE_PADRAO, Config, carregar
 from .estado import Banco
 from .sei import ClienteSEI, ErroSEI, SessaoExpirada
 
@@ -51,6 +56,44 @@ class Registro:
             f.write(json.dumps(linha, ensure_ascii=False) + "\n")
 
 
+_opcoes: dict[str, str | None] = {"unidade": None}
+
+
+@app.callback()
+def _principal(
+    unidade: Annotated[Optional[str], typer.Option(
+        help=f"Caixa (sigla da unidade do SEI) em que navegar. Padrão: SEI_UNIDADE do .env "
+             f"ou '{UNIDADE_PADRAO}'.")] = None,
+) -> None:
+    _opcoes["unidade"] = unidade
+
+
+def _config_sei(comando: str) -> Config:
+    """Configuração dos comandos que navegam no SEI: mostra sempre a caixa em uso,
+    avisa quando não é a padrão e pede o login a quem supervisiona se o .env não o tem."""
+    cfg = carregar(_opcoes["unidade"])
+    typer.echo(f"CAIXA EM USO: {cfg.sei_unidade}", err=True)
+    if cfg.sei_unidade != UNIDADE_PADRAO:
+        typer.echo(f"ATENÇÃO: caixa diferente da padrão ({UNIDADE_PADRAO}). O que a sessão vê e "
+                   f"pode abrir muda com a caixa; confirme que é esta mesmo.", err=True)
+    if not (cfg.sei_usuario and cfg.sei_senha):
+        if not sys.stdin.isatty():
+            typer.echo("falhou: sem login do SEI no .env e sem terminal para pedir a quem "
+                       "supervisiona; rode numa janela visível", err=True)
+            raise typer.Exit(1)
+        typer.echo("Login do SEI (digitado por quem supervisiona; não é gravado):", err=True)
+        usuario = cfg.sei_usuario or typer.prompt("  usuário", err=True)
+        senha = cfg.sei_senha or getpass.getpass("  senha: ")
+        cfg = dataclasses.replace(cfg, sei_usuario=usuario, sei_senha=senha)
+    Registro(cfg)("sessao", comando=comando, unidade=cfg.sei_unidade)
+    return cfg
+
+
+def _nome_de_pasta(sigla: str) -> str:
+    """A sigla da caixa como nome de pasta no Windows (ex.: 'EI CT Itaituba')."""
+    return "".join("_" if c in '<>:"/\\|?*' else c for c in sigla).strip() or "caixa"
+
+
 def _duracao(segundos: float) -> str:
     h, resto = divmod(int(segundos), 3600)
     if h:
@@ -69,8 +112,8 @@ def _salvar_brutos(cfg: Config, numero: str, paginas: list[str]) -> None:
 
 @app.command()
 def login() -> None:
-    """Testa o login no SEI e a troca para a unidade do .env."""
-    cfg = carregar()
+    """Testa o login no SEI e a troca para a caixa em uso."""
+    cfg = _config_sei("login")
     cliente = ClienteSEI(cfg)
     try:
         cliente.login()
@@ -80,6 +123,80 @@ def login() -> None:
     finally:
         cliente.fechar()
     typer.echo(f"ok: logado no SEI, unidade {cliente.unidade_atual}")
+
+
+@app.command()
+def caixa(
+    eventos: Annotated[bool, typer.Option(
+        help="Saída em JSONL (um evento por linha), para outro programa mostrar o andamento.")] = False,
+    pausa: Annotated[Optional[float], typer.Option(help="Segundos entre requisições (padrão: OMNIUS_PAUSA).")] = None,
+) -> None:
+    """Lista os processos abertos na caixa (tela de Controle de Processos), sem abrir nenhum."""
+    cfg = _config_sei("caixa")
+    registrar = Registro(cfg)
+    agora = datetime.now()
+    pasta = cfg.dados / "caixas" / _nome_de_pasta(cfg.sei_unidade)
+    arq_lista = pasta / f"processos-{agora:%Y-%m-%d-%H%M%S}.json"
+    arq_bruto = cfg.dados / "brutos" / "controle" / f"{_nome_de_pasta(cfg.sei_unidade)}-{agora:%Y-%m-%d-%H%M%S}.json.gz"
+
+    def avisar(evento: str, texto: str, **dados) -> None:
+        registrar(evento, **dados)
+        if eventos:
+            typer.echo(json.dumps({"evento": evento, **dados}, ensure_ascii=False))
+            sys.stdout.flush()
+        else:
+            typer.echo(texto)
+
+    inicio = time.monotonic()
+    cliente = ClienteSEI(cfg, pausa)
+    processos: dict[str, str] = {}  # id do SEI -> número; o dicionário tira repetidos
+    brutos: list[str] = []
+    total = paginas = 0
+    try:
+        avisar("login", f"entrando no SEI ({cfg.sei_url})...", url=cfg.sei_url, unidade=cfg.sei_unidade)
+        cliente.login()
+        avisar("sessao_ok", f"sessão aberta na caixa {cliente.unidade_atual}; só a tela de "
+               f"controle de processos será pedida", unidade=cliente.unidade_atual)
+        t0 = time.monotonic()
+        for pagina, html in cliente.listar_caixa():
+            brutos.append(html)
+            novos = [p.numero for p in pagina.processos if p.id not in processos]
+            processos.update({p.id: p.numero for p in pagina.processos})
+            total, paginas = pagina.total, pagina.paginas
+            ms = int((time.monotonic() - t0) * 1000)
+            avisar("pagina", f"[página {pagina.numero + 1}/{paginas}] {len(pagina.processos)} processos "
+                   f"· {len(processos)} de {total} lidos · {ms} ms",
+                   pagina=pagina.numero + 1, paginas=paginas, na_pagina=len(pagina.processos),
+                   lidos=len(processos), total=total, ms=ms, novos=novos)
+            t0 = time.monotonic()
+    except ErroSEI as e:
+        avisar("erro", f"falhou: {e}", mensagem=str(e))
+        raise typer.Exit(1)
+    finally:
+        cliente.fechar()
+
+    confere = len(processos) == total
+    pasta.mkdir(parents=True, exist_ok=True)
+    arq_bruto.parent.mkdir(parents=True, exist_ok=True)
+    coletado_em = agora.isoformat(timespec="seconds")
+    with gzip.open(arq_bruto, "wt", encoding="utf-8") as f:
+        json.dump({"unidade": cliente.unidade_atual, "coletado_em": coletado_em, "paginas": brutos},
+                  f, ensure_ascii=False)
+    arq_lista.write_text(json.dumps({
+        "unidade": cliente.unidade_atual, "coletado_em": coletado_em, "total_declarado": total,
+        "lidos": len(processos), "confere": confere,
+        "processos": [{"id": i, "numero": n} for i, n in processos.items()],
+    }, ensure_ascii=False, indent=1), encoding="utf-8")
+    segundos = round(time.monotonic() - inicio, 1)
+    avisar("fim", f"fim: {len(processos)} processos da caixa {cliente.unidade_atual} em {segundos} s, "
+           f"{cliente.requisicoes} requisições\n  lista: {arq_lista}\n  bruto: {arq_bruto}",
+           unidade=cliente.unidade_atual, lidos=len(processos), total=total, confere=confere,
+           paginas=paginas, segundos=segundos, requisicoes=cliente.requisicoes,
+           lista=str(arq_lista), bruto=str(arq_bruto))
+    if not confere:
+        typer.echo(f"NÃO CONFERE: o SEI declara {total} registros e a leitura achou {len(processos)}. "
+                   f"A caixa pode ter mudado durante a leitura; rode de novo.", err=True)
+        raise typer.Exit(2)
 
 
 @app.command()
@@ -94,7 +211,7 @@ def arvore(
     paralelo: Annotated[int, typer.Option(help="Sessões do SEI trabalhando ao mesmo tempo.")] = 1,
 ) -> None:
     """Pesquisa cada processo do GAIJUL no SEI e grava a árvore de documentos."""
-    cfg = carregar()
+    cfg = _config_sei("arvore")
     banco = Banco(cfg.banco)
     registrar = Registro(cfg)
 
@@ -219,7 +336,7 @@ def documentos(
         help="Só baixa estas categorias (repetível), nos processos em que ainda faltam.")] = None,
 ) -> None:
     """Baixa os documentos selecionados dos processos da amostra (ou de --todos, --numero ou --lista)."""
-    cfg = carregar()
+    cfg = _config_sei("documentos")
     banco = Banco(cfg.banco)
     registrar = Registro(cfg)
     if numero:

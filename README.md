@@ -42,8 +42,24 @@ O `.env.example` lista as variáveis esperadas, sem valores:
 - `SEI_USUARIO` e `SEI_SENHA`: o login do SEI é de quem supervisiona a coleta;
 - `GAIJUL_DATABASE_URL`: a lista de processos sai do Postgres local do GAIJUL,
   só para leitura;
-- `SEI_UNIDADE` e `SEI_UNIDADES_EXTRA`: a unidade da coleta e as unidades
+- `SEI_UNIDADE` e `SEI_UNIDADES_EXTRA`: a caixa (unidade) da coleta e as unidades
   tentadas quando um documento vem restrito.
+
+Sem login no `.env`, os comandos que vão ao SEI pedem usuário e senha na janela a
+quem supervisiona, e não gravam o que foi digitado.
+
+## Caixa em uso
+
+O Omnius navega no SEI por uma caixa (unidade). O padrão é a **Auto de Infração**. Outra
+caixa só por escolha explícita, com `--unidade` antes do comando (vale mais que o
+`SEI_UNIDADE` do `.env`):
+
+```powershell
+uv run omnius --unidade "EI CT Itaituba" caixa
+```
+
+Todo comando que vai ao SEI mostra a caixa em uso na primeira linha e a grava no log.
+Fora da padrão ele avisa: o que a sessão vê e consegue abrir muda com a caixa.
 
 ## Comandos
 
@@ -53,12 +69,24 @@ uv run omnius --help
 
 | Comando | Para quê |
 |---|---|
-| `login` | Testa o login e a troca para a unidade |
+| `login` | Testa o login e a troca para a caixa em uso |
+| `caixa` | Lista os processos abertos na caixa (Controle de Processos), sem abrir nenhum; `--eventos` dá a saída em JSONL |
 | `arvore` | Pesquisa os processos e grava a árvore (`--paralelo`, `--refazer erro`, `--numero`) |
 | `reprocessar` | Relê as árvores guardadas, sem ir ao SEI, depois de mudar a leitura ou a classificação |
 | `validar` | Relatório da coleta das árvores em `dados/relatorios/` |
 | `documentos` | Baixa as peças selecionadas (`--todos`, `--lista`, `--sem-digitalizacao`, `--limite-mb`, `--paralelo`) |
 | `ocr` | OCR em Docker dos PDFs sem texto |
+
+## Lista de uma caixa
+
+`omnius caixa` percorre as páginas do Controle de Processos da caixa em uso e grava a
+lista em `dados/caixas/<caixa>/processos-<data-hora>.json` e o HTML bruto em
+`dados/brutos/controle/`. A sessão fica travada nessa tela: qualquer outro pedido,
+inclusive abrir um processo, é recusado antes de sair para a rede. No fim, o total lido
+tem de bater com o que o SEI declara; se não bater, o comando sai com código 2.
+
+A tela precisa estar em "Visualização detalhada" e "Ver todos os processos". São
+preferências do usuário no SEI, e o Omnius não as muda: ele para e avisa.
 
 ## Testes
 

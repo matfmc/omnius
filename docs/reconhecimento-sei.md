@@ -19,10 +19,33 @@ processo num array JavaScript fácil de ler por expressão regular.
   `infra_unidade_atual` e `infra_hash`. O hash é calculado pelo servidor, então
   não se monta URL na mão: o crawler sempre segue os links que as páginas devolvem.
   Ao refazer o login, recomeça do processo atual.
-- **Unidade:** a coleta roda na **EJUNI**. Para trocar, `GET acao=infra_trocar_unidade`
+- **Unidade (caixa):** o padrão é a **Auto de Infração**; outra só com `--unidade`
+  ou `SEI_UNIDADE` (a coleta do GAIJUL rodou na EJUNI). Depois do login a sessão cai
+  na última unidade que o usuário usou, e não na padrão. Para trocar, `GET acao=infra_trocar_unidade`
   (link `#lnkInfraUnidade` do topo) e `POST` no formulário `frmInfraSelecaoUnidade`
   com `selInfraUnidades=<id da unidade>`. A tabela da tela traz sigla e id.
 - **Codificação:** as páginas vêm em ISO-8859-1.
+
+## Controle de Processos (a lista de uma caixa)
+
+Reconhecido em 23/11/2026 na caixa EI CT Itaituba (1.983 processos, 20 páginas).
+
+- **Tela:** `acao=procedimento_controlar`, a mesma que o SEI mostra depois do login e
+  da troca de unidade. O link fica no menu: `a[link="procedimento_controlar"]`.
+- **Visualização detalhada** (`hdnTipoVisualizacao=D`): uma tabela só,
+  `tblProcessosDetalhado`, com recebidos e gerados juntos, 100 por página. A legenda
+  traz o total: `Processos (1983 registros - 1 a 100):`. Na resumida (`R`) a tela é
+  outra, com duas tabelas; o Omnius não lê essa.
+- **Todos ou só os meus:** `hdnMeusProcessos` vale `T` (todos da caixa) ou `M`
+  (atribuídos a mim). As duas escolhas são preferências gravadas no usuário do SEI: o
+  Omnius não as altera, e para com um aviso se não estiverem em `D` e `T`.
+- **Linha:** `<tr id="P<id_procedimento>">`; o número com máscara é o texto do link
+  em `td[data-label="Processo"]`. Esse link (`acao=procedimento_trabalhar`) abre o
+  processo e nunca é seguido aqui.
+- **Paginação:** reenviar `frmProcedimentoControlar` com `hdnDetalhadoPaginaAtual`
+  na página pedida (a partir de 0), que é o que `infraAcaoPaginar` faz. O número de
+  páginas é a quantidade de opções de `selDetalhadoPaginacaoSuperior`.
+- **Custo:** 22 requisições e 15 s para as 20 páginas, com a pausa de 0,2 s.
 
 ## Caminho de um processo
 
