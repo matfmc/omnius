@@ -42,6 +42,8 @@ Campos de um evento:
     chamador, rodada_chamador   quem chamou este programa (preenchido aqui; ver abaixo)
     sem_linha     True quando o evento só atualiza os números (uma exportação com milhares de
                   itens, por exemplo): o painel move a barra, mas não põe a linha no terminal
+    acumulados    totais que só crescem durante a rodada, ex.: {"documentos": 812, "MB": 96.4}.
+                  O painel calcula o ritmo de cada um (documentos/s, MB/s) pelos últimos segundos
     canal         a frente de trabalho que fala (o número da sessão do SEI): o painel mostra,
                   no cartão, uma linha por canal com o que cada um faz agora
     eco_do_motor  True quando o agente só repete o que o motor já contou: o painel aproveita

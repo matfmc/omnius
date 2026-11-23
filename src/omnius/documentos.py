@@ -182,13 +182,15 @@ def baixar_processo(cliente: ClienteSEI, numero: str, pasta: Path,
                     unidades_extra: list[str] | None = None,
                     com_digitalizacao: bool = True, limite: int | None = None,
                     somente: set[str] | None = None, selecao: str = "gaijul",
-                    ao_baixar: Callable[[Arquivo, int, int], None] | None = None) -> list[Arquivo]:
+                    ao_baixar: Callable[[Arquivo, int, int], None] | None = None,
+                    ao_terminar: Callable[[Arquivo, int], None] | None = None) -> list[Arquivo]:
     """Baixa os documentos selecionados na unidade atual. Os que vierem restritos
     são tentados nas `unidades_extra`, em ordem: o documento restrito só abre nas
     unidades por onde o processo passou. No fim, volta à unidade de origem.
     Com `somente`, só vão ao SEI as categorias listadas; as outras selecionadas
     ficam sem status, para uma rodada posterior. `ao_baixar(arquivo, n, total)` é chamado
-    antes de cada documento ir ao SEI, para quem acompanha ver qual está indo."""
+    antes de cada documento ir ao SEI, para quem acompanha ver qual está indo;
+    `ao_terminar(arquivo, bytes)` é chamado depois, com o tamanho do que foi gravado."""
     arv = cliente.abrir_processo(numero)
     if arv is None:
         raise LookupError("processo não encontrado na pesquisa")
@@ -230,6 +232,9 @@ def baixar_processo(cliente: ClienteSEI, numero: str, pasta: Path,
                 n += 1
                 ao_baixar(a, n, len(a_baixar))
             _baixar(cliente, a, no.src, pasta, limite)
+            if ao_terminar:
+                gravado = pasta / a.arquivo if a.arquivo else None
+                ao_terminar(a, gravado.stat().st_size if gravado is not None and gravado.exists() else 0)
 
     tentar({d.id: d for d in arv.documentos}, origem)
     try:

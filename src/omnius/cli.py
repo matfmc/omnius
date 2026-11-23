@@ -609,6 +609,12 @@ def documentos(
     clientes: list[ClienteSEI] = []
     trava = threading.Lock()
 
+    # Totais da rodada, para o painel calcular documentos/s e MB/s.
+    baixado = {"documentos": 0, "bytes": 0}
+
+    def acumulados() -> dict:
+        return {"documentos": baixado["documentos"], "MB": round(baixado["bytes"] / 2**20, 2)}
+
     def baixar(num: str):
         t0 = time.monotonic()
         try:
@@ -622,16 +628,21 @@ def documentos(
             pasta = cfg.dados / "documentos" / num
             sessao = clientes.index(cliente) + 1
 
+            def ao_terminar(a, tamanho: int) -> None:
+                with trava:
+                    baixado["documentos"] += 1
+                    baixado["bytes"] += tamanho
+
             def ao_baixar(a, n: int, de: int) -> None:
                 # Qual documento está indo: na janela, a linha que se atualiza; no painel, uma linha cada.
                 texto = f"sessão {sessao:>2} · {num} · documento {n} de {de}: {a.titulo}"
                 if resumido:
-                    diario.detalhe(texto, canal=sessao)   # cada sessão na sua linha, embaixo da barra
+                    diario.detalhe(texto, canal=sessao, acumulados=acumulados())   # cada sessão na sua linha
                 else:
                     diario.diga(texto, eco=False)
 
             args = (cliente, num, pasta, [] if sem_unidades_extra else cfg.sei_unidades_extra, not sem_digitalizacao,
-                    int(limite_mb * 2**20) or None, set(categoria or []) or None, selecao, ao_baixar)
+                    int(limite_mb * 2**20) or None, set(categoria or []) or None, selecao, ao_baixar, ao_terminar)
             try:
                 arquivos = documentos_mod.baixar_processo(*args)
             except SessaoExpirada:
@@ -693,7 +704,8 @@ def documentos(
                       baixados=len(sel), situacao=situacao, ms=ms)
             linha = f"[{i}/{len(alvos)}] {num} {len(sel)} de {len(arquivos)} docs {situacao} {ms} ms"
             if resumido:
-                diario.andamento(linha, feitos=i, total=len(alvos), erros=erros, contadores=dict(total))
+                diario.andamento(linha, feitos=i, total=len(alvos), erros=erros, contadores=dict(total),
+                                 acumulados=acumulados())
             else:
                 typer.echo(linha)
                 diario.diga(linha, feitos=i, total=len(alvos), erros=erros, contadores=dict(total))
