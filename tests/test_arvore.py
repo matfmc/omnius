@@ -110,3 +110,23 @@ def test_documento_restrito():
 
 def test_link_nao_vira_entidade():
     assert arvore.link("a.php?x=1&amp;para=2&not=3") == "a.php?x=1&para=2&not=3"
+
+
+def test_anexo_sem_src_usa_link_de_download_do_html():
+    # RAR/ZIP: o SEI manda src vazio e o link de download no html do nó.
+    icone = "svg/documento_rar.svg?25"
+    html = (f'Nos[7] = new infraArvoreNo("DOCUMENTO","301","PASTA1","{LINK}","ifrConteudoVisualizacao",'
+            f'"Anexo 1 (000000301)","Anexo 1 (000000301)","{icone}","{icone}","{icone}",true,true,null,null,"noVisitado","x");\n'
+            "Nos[7].src = '';\n"
+            "Nos[7].html = 'Clique <a href=\"controlador.php?acao=documento_download_anexo&amp;id_anexo=9&amp;download=1&amp;infra_hash=z\" "
+            "target=\"_blank\" class=\"ancoraVisualizacaoDocumento\">aqui</a> para visualizar.';\n")
+    (doc,) = arvore.ler_nos(html)
+    assert doc.src == "controlador.php?acao=documento_download_anexo&id_anexo=9&download=1&infra_hash=z"
+
+
+def test_documento_restrito_nao_ganha_link_do_html():
+    html = (f'Nos[1] = new infraArvoreNo("DOCUMENTO","302","PASTA1","about:blank","ifrVisualizacao",'
+            '"Anexo","Anexo",null,null,null,true,true,null,null,"noVisitado","false");\n'
+            "Nos[1].html = '<a href=\"controlador.php?acao=documento_download_anexo&amp;id_anexo=9\">aqui</a>';\n")
+    (doc,) = arvore.ler_nos(html)
+    assert not doc.acessivel and not doc.src

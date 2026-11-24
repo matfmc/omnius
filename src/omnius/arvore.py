@@ -23,6 +23,10 @@ CONTEUDO = {"DOCUMENTO", "DOCUMENTO_MOVIDO", "PROCESSO", "PROCESSO_ANEXADO"}
 _INICIO_NO = re.compile(r"\bNos\[(\d+)\]\s*=\s*new infraArvoreNo\(")
 _ARG = re.compile(r'\s*(?:"((?:[^"\\]|\\.)*)"|(null|true|false|-?\d+))\s*([,)])')
 _SRC = re.compile(r"\bNos\[(\d+)\]\.src\s*=\s*'((?:[^'\\]|\\.)*)'\s*;")
+# ZIP, RAR, vídeo e outros anexos que o SEI não mostra na tela: src vazio, e o link de
+# download vem no html do nó ("Clique <a href=...documento_download_anexo...>aqui</a>").
+_HTML = re.compile(r"\bNos\[(\d+)\]\.html\s*=\s*'((?:[^'\\]|\\.)*)'\s*;")
+_DOWNLOAD = re.compile(r"""href=["']([^"']*acao=documento_download_anexo[^"']*)["']""")
 _PASTA = re.compile(
     r"Pastas\[(\d+)\]\['link'\]\s*=\s*'([^']*)';\s*"
     r"Pastas\[\1\]\['protocolos'\]\s*=\s*'([^']*)'"
@@ -104,6 +108,12 @@ def ler_nos(html: str) -> list[No]:
         no = nos.get(int(m.group(1)))
         if no:
             no.src = link(_texto_js(m.group(2)))
+    for m in _HTML.finditer(html):
+        no = nos.get(int(m.group(1)))
+        if no and no.acessivel and not no.src:
+            d = _DOWNLOAD.search(_ESCAPE_JS.sub(r"\1", m.group(2)))
+            if d:
+                no.src = link(d.group(1))
     return list(nos.values())
 
 
