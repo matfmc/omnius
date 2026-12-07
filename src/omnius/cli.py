@@ -1,6 +1,6 @@
 """Linha de comando do Omnius: navega no SEI e coleta os processos.
 
-    omnius --unidade SIGLA <comando>   escolhe a caixa (padrão: Auto de Infração)
+    omnius --unidade SIGLA <comando>   escolhe a caixa (padrão: SEI_UNIDADE do .env)
     omnius config                      mostra a configuração em vigor, sem segredos
     omnius login                       testa o login e a troca para a unidade
     omnius caixa                       lista os processos abertos na caixa, sem abrir nenhum

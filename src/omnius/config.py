@@ -8,9 +8,11 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 RAIZ = Path(__file__).resolve().parents[2]
-# Caixa (unidade do SEI) em que o Omnius navega quando nada é informado. Outra caixa
-# só por escolha explícita (--unidade ou SEI_UNIDADE), e o comando avisa do risco.
-UNIDADE_PADRAO = "Auto de Infração"
+load_dotenv(RAIZ / ".env")
+# Caixa (unidade do SEI) em que o Omnius navega quando nada é informado: a caixa de
+# trabalho de quem usa (SEI_UNIDADE no .env); sem ela, Auto de Infração. Outra caixa só
+# por escolha explícita (--unidade), e o comando avisa do risco.
+UNIDADE_PADRAO = os.getenv("SEI_UNIDADE") or "Auto de Infração"
 
 
 @dataclass(frozen=True)
