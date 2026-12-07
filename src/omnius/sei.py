@@ -382,7 +382,7 @@ class ClienteSEI:
             })
         arv = arvore.montar(principal, paginas)
         # Número inexistente: a pesquisa rápida às vezes abre OUTRO processo que cita o
-        # número (ex.: 02303.019190/2026-05 voltou para 25 pesquisas). Só vale o próprio.
+        # número (já aconteceu de um número voltar para 25 pesquisas). Só vale o próprio.
         if re.sub(r"\D", "", arv.raiz.titulo or "") != re.sub(r"\D", "", numero):
             return None
         return arv

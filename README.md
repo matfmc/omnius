@@ -10,8 +10,7 @@ A coleta é por HTTP simples, sem navegador. O caminho pelas telas do SEI está 
 
 O app só coleta. O tratamento do que foi coletado (regex, leituras, painel,
 correções e cargas para o GAIJUL) é trabalho à parte; o das rodadas 1 e 2 está
-documentado em `C:\Users\matfm\ICMBio\gaijul-arquivo\2026-10-08-omnius-tratamento\`,
-com o código na tag `tratamento-2026-10-08`.
+documentado fora deste repositório, com o código na tag `tratamento-2026-10-08`.
 
 ## Pipeline
 

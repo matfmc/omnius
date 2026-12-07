@@ -57,6 +57,6 @@ def test_sem_numero():
 
 
 def test_formatar_processo():
-    assert formatar_processo("02127003124202421") == "02127.003124/2024-21"
-    assert formatar_processo("02127.003124/2024-21") == "02127.003124/2024-21"
+    assert formatar_processo("99999000001202600") == "99999.000001/2026-00"
+    assert formatar_processo("99999.000001/2026-00") == "99999.000001/2026-00"
     assert formatar_processo("123456789012345") == "123456789012345"

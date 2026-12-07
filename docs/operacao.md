@@ -82,4 +82,4 @@ linhas do banco em `backup-88-processos.json`.
 O tratamento dos dados coletados (regex, leituras por agentes, painel, metas,
 correções da chave e ETL para o GAIJUL) foi feito ad hoc nas rodadas 1 e 2 e saiu
 do app em 2026-10-08. O código está na tag `tratamento-2026-10-08`, a documentação
-em `C:\Users\matfm\ICMBio\gaijul-arquivo\2026-10-08-omnius-tratamento` e os dados continuam em `dados/`.
+fora deste repositório e os dados continuam em `dados/`.
