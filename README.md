@@ -49,9 +49,9 @@ quem supervisiona, e não gravam o que foi digitado.
 
 ## Caixa em uso
 
-O Omnius navega no SEI por uma caixa (unidade). O padrão é a **Auto de Infração**. Outra
-caixa só por escolha explícita, com `--unidade` antes do comando (vale mais que o
-`SEI_UNIDADE` do `.env`):
+O Omnius navega no SEI por uma caixa (unidade). O padrão é a caixa de trabalho de quem usa,
+`SEI_UNIDADE` no `.env` (sem ela, **Auto de Infração**). Outra caixa só por escolha
+explícita, com `--unidade` antes do comando:
 
 ```powershell
 uv run omnius --unidade "EI CT Itaituba" caixa
@@ -59,6 +59,15 @@ uv run omnius --unidade "EI CT Itaituba" caixa
 
 Todo comando que vai ao SEI mostra a caixa em uso na primeira linha e a grava no log.
 Fora da padrão ele avisa: o que a sessão vê e consegue abrir muda com a caixa.
+
+**Aviso: o Omnius simula uma pessoa navegando.** Ele usa o login de quem supervisiona e pede ao
+SEI as mesmas telas que essa pessoa abriria: login, troca de caixa, Controle de Processos, árvore,
+andamentos e download dos documentos. Tudo o que acontece quando uma pessoa navega naquele
+processo também acontece com o Omnius. O acesso fica registrado em nome dela, o processo pode
+ficar como visualizado na caixa usada, e caixas com automatizações (distribuição automática,
+controle de prazo, filas que andam quando o processo é aberto) podem reagir e gerar conflitos.
+Ele não assina, não tramita, não inclui nem edita documento: só lê e baixa. Antes de rodar numa
+caixa com automatização, combine com a equipe dela.
 
 ## Comandos
 
