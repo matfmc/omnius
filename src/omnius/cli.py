@@ -877,6 +877,9 @@ def incluir_documento(
         help="Pasta com um TXT UTF-8 por processo, nomeado pelos 17 dígitos.")] = None,
     gravar: Annotated[bool, typer.Option(
         "--gravar", help="Cria o documento no SEI e preenche o modelo com a minuta.")] = False,
+    retomar: Annotated[bool, typer.Option(
+        "--retomar", help="Com --gravar: preenche a decisão que uma tentativa anterior criou e deixou "
+                          "com o modelo vazio, sem criar outra.")] = False,
     acesso: Annotated[Optional[str], typer.Option(help="Nível de acesso: publico, restrito ou sigiloso.")] = None,
     hipotese: Annotated[Optional[str], typer.Option(help="Hipótese legal, como o SEI a mostra.")] = None,
 ) -> None:
@@ -890,6 +893,8 @@ def incluir_documento(
         raise typer.BadParameter("informe --unidade antes do comando e --tipo depois")
     if gravar and not minutas:
         raise typer.BadParameter("--gravar exige --minutas")
+    if retomar and not gravar:
+        raise typer.BadParameter("--retomar só vale com --gravar")
     if acesso and acesso not in ACESSOS:
         raise typer.BadParameter(f"--acesso deve ser {', '.join(ACESSOS)}")
     try:
@@ -908,7 +913,8 @@ def incluir_documento(
     registrar = Registro(cfg)
     banco = Banco(cfg.banco)
     cliente = ClienteSEI(cfg)
-    registrar("inicio", comando="incluir-documento", tipo=tipo, processos=len(lote), gravar=gravar)
+    registrar("inicio", comando="incluir-documento", tipo=tipo, processos=len(lote), gravar=gravar,
+              retomar=retomar)
     numero = None
     try:
         cliente.login()
@@ -918,7 +924,7 @@ def incluir_documento(
                 registrar("inclusao", numero=numero, status="conferido", tipo=alvo.nome, serie=alvo.serie)
                 typer.echo(f"[{i}/{len(lote)}] {numero} cadastro conferido ({alvo.nome}); parado antes de Salvar")
                 continue
-            documento = incluir(cliente, banco, alvo, lidas[numero], acesso, hipotese)
+            documento = incluir(cliente, banco, alvo, lidas[numero], acesso, hipotese, retomar)
             registrar("inclusao", numero=numero, status="criado", tipo=alvo.nome, serie=alvo.serie,
                       documento=documento)
             typer.echo(f"[{i}/{len(lote)}] {numero} criado: {documento}")

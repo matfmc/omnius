@@ -27,7 +27,7 @@ from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
 from . import arvore
 from .estado import Banco
-from .minuta import ABRE_ITALICO, ABRE_NEGRITO, Minuta, conferir
+from .minuta import ABRE_ITALICO, ABRE_NEGRITO, Minuta, conferir, modelo_vazio
 from .sei import ClienteSEI, ErroSEI, _campos, formatar_processo
 
 ACESSOS = {"publico": "#optPublico", "restrito": "#optRestrito", "sigiloso": "#optSigiloso"}
@@ -167,24 +167,18 @@ _SELECIONAR_CELULA = """el => {
     const r = document.createRange(); r.selectNodeContents(el.querySelector('p') || el);
     const s = getSelection(); s.removeAllRanges(); s.addRange(r);
 }"""
-# Seleciona a próxima ocorrência do trecho fora de negrito; false quando não há mais.
-_SELECIONAR_TRECHO = """(raiz, t) => {
-    const w = document.createTreeWalker(raiz, NodeFilter.SHOW_TEXT);
-    for (let n; n = w.nextNode();) {
-        const i = n.data.indexOf(t);
-        if (i < 0 || n.parentElement.closest('strong,b')) continue;
-        getSelection().setBaseAndExtent(n, i, n, i + t.length);
-        return true;
-    }
-    return false;
-}"""
-
-
-def _escrever(pagina, linhas: list[str]) -> None:
+def _escrever(pagina, linhas: list[str], minuta: Minuta | None = None) -> None:
+    """Digita as linhas (Shift+Enter entre elas). Com a minuta, liga o negrito nas
+    menções aos termos enquanto digita."""
     for i, linha in enumerate(linhas):
         if i:
             pagina.keyboard.press("Shift+Enter")
-        pagina.keyboard.insert_text(linha)
+        for texto, negrito in (minuta.pedacos(linha) if minuta else [(linha, False)]):
+            if negrito:
+                pagina.keyboard.press("Control+b")
+            pagina.keyboard.insert_text(texto)
+            if negrito:
+                pagina.keyboard.press("Control+b")
 
 
 def preencher(pagina, minuta: Minuta) -> None:
@@ -221,15 +215,10 @@ def preencher(pagina, minuta: Minuta) -> None:
                   else "Control+b" if paragrafo[0].startswith(ABRE_NEGRITO) else None)
         if atalho:
             pagina.keyboard.press(atalho)
-        _escrever(pagina, paragrafo)
+        # A assinatura já vai toda em negrito: sem ligar e desligar por dentro.
+        _escrever(pagina, paragrafo, None if atalho == "Control+b" else minuta)
         if atalho:
             pagina.keyboard.press(atalho)
-
-    for trecho in minuta.negritos:
-        for _ in range(12):
-            if not corpo.evaluate(_SELECIONAR_TRECHO, trecho):
-                break
-            pagina.keyboard.press("Control+b")
 
     for texto in minuta.italicos:
         if not corpo.locator("em, i").filter(has_text=texto[:40]).count():
@@ -240,20 +229,35 @@ def preencher(pagina, minuta: Minuta) -> None:
 
 
 def incluir(cliente: ClienteSEI, banco: Banco, alvo: Cadastro, minuta: Minuta,
-            acesso: str | None, hipotese: str | None) -> str:
+            acesso: str | None, hipotese: str | None, retomar: bool = False) -> str:
     """Cria o documento pelo navegador, preenche o modelo com a minuta e confere o que
-    ficou gravado. Devolve o título do documento na árvore (com o número SEI)."""
+    ficou gravado. Devolve o título do documento na árvore (com o número SEI).
+
+    Com `retomar`, não cria: abre Editar Conteúdo no documento que uma tentativa anterior
+    criou e deixou com o modelo vazio (sem consumir outro número de decisão)."""
     from playwright.sync_api import sync_playwright
 
     numero = minuta.processo
+    digitos = re.sub(r"\D", "", numero)
 
     def mesmo_tipo(no: arvore.No) -> bool:
         titulo = re.sub(r"\s*(?:\d+(?:/\d{4})?\s*)?\(\d+\)\s*$", "", no.titulo)
         return no.tipo == "DOCUMENTO" and chave(titulo) == chave(alvo.nome)
 
-    if any(mesmo_tipo(no) for no in alvo.arvore.documentos):
-        raise ErroSEI("já existe um documento desse tipo no processo")
-    digitos = re.sub(r"\D", "", numero)
+    existentes = [no for no in alvo.arvore.documentos if mesmo_tipo(no)]
+    if retomar:
+        if len(existentes) != 1 or not existentes[0].src:
+            raise ErroSEI(f"--retomar pede um único documento desse tipo no processo; há {len(existentes)}")
+        if banco.estado_inclusao(digitos, alvo.serie) != "em_conferencia":
+            raise ErroSEI("--retomar só vale para uma tentativa do Omnius que ficou em conferência")
+        if not modelo_vazio(_texto(cliente, existentes[0].src)):
+            raise ErroSEI(f"{existentes[0].titulo} já tem conteúdo: confira no SEI, o Omnius não sobrescreve")
+        protocolo = re.search(r"\((\d+)\)\s*$", existentes[0].titulo)
+        if not protocolo:
+            raise ErroSEI(f"sem número SEI no título {existentes[0].titulo}")
+    elif existentes:
+        raise ErroSEI("já existe um documento desse tipo no processo (se o Omnius o criou e ele ficou "
+                      "com o modelo vazio, use --retomar)")
 
     with sync_playwright() as pw:
         navegador = pw.chromium.launch(channel="msedge", headless=False)
@@ -274,46 +278,10 @@ def incluir(cliente: ClienteSEI, banco: Banco, alvo: Cadastro, minuta: Minuta,
             raiz = next((n for n in arvore.ler_nos(quadro.content()) if n.tipo == "PROCESSO" and n.pai is None), None)
             if raiz is None or raiz.id != alvo.arvore.raiz.id or raiz.titulo != numero:
                 raise ErroSEI("o navegador abriu outro processo")
-
-            # Incluir Documento pela barra do processo, como uma pessoa faria: o editor só
-            # abre em popup a partir desse conjunto de quadros.
-            painel = _esperar_quadro(page, lambda f: f.get_by_title("Incluir Documento", exact=True).first)
-            painel.get_by_title("Incluir Documento", exact=True).first.click()
-            painel = _esperar_quadro(page, lambda f: f.locator("#frmDocumentoEscolherTipo"))
-            painel.locator("#hdnFiltroSerie").wait_for(state="attached")
-            with painel.expect_navigation(wait_until="domcontentloaded"):
-                painel.evaluate("() => exibirSeries('T')")
-            item = painel.get_by_text(alvo.nome, exact=True)
-            item.wait_for(state="attached")
-            if f"escolher({alvo.serie})" not in (item.get_attribute("onclick") or ""):
-                raise ErroSEI("o tipo na tela não é o conferido")
-            with painel.expect_navigation(wait_until="domcontentloaded"):
-                item.evaluate("el => el.click()")
-            form = painel.locator("#frmDocumentoCadastro")
-            form.wait_for(state="attached")
-            if (form.locator("#hdnIdSerie").input_value() != alvo.serie
-                    or form.locator("#hdnIdProcedimento").input_value() != alvo.arvore.raiz.id):
-                raise ErroSEI("processo ou tipo mudou no navegador")
-            if form.locator("#selUnidadesReabertura").is_visible():
-                raise ErroSEI("o processo precisa ser reaberto; confira a caixa antes da inclusão")
-            if acesso:
-                opcao = ACESSOS[acesso]
-                painel.locator(f"label[for={opcao[1:]}]:visible").first.click()
-                if not form.locator(opcao).is_checked():
-                    raise ErroSEI(f"o nível de acesso {acesso} não ficou marcado")
-            if not form.locator('input[name="rdoNivelAcesso"]:checked').count():
-                raise ErroSEI("o SEI exige o nível de acesso: informe --acesso")
-            hipoteses = form.locator("#selHipoteseLegal")
-            if hipoteses.is_visible() and hipotese:
-                hipoteses.select_option(label=hipotese)
-            if hipoteses.is_visible() and hipoteses.input_value() in ("", "0", "null"):
-                raise ErroSEI("informe --hipotese com o nome que o SEI mostra")
-
-            if not banco.reservar_inclusao(digitos, alvo.serie, cliente.unidade_atual):
-                raise ErroSEI("já houve tentativa para este processo e tipo; confira a árvore antes de repetir")
-            with ctx.expect_page(timeout=ESPERA_EDITOR_MS) as popup:
-                form.locator("#btnSalvar:visible").first.click()
-            editor = popup.value
+            if retomar:
+                editor = _abrir_editor_existente(page, ctx, quadro, protocolo[1])
+            else:
+                editor = _criar(page, ctx, banco, alvo, digitos, cliente.unidade_atual, acesso, hipotese)
             editor.set_default_timeout(60_000)
             preencher(editor, minuta)
             editor.get_by_role("button", name="Salvar", exact=True).click()
@@ -322,7 +290,7 @@ def incluir(cliente: ClienteSEI, banco: Banco, alvo: Cadastro, minuta: Minuta,
             navegador.close()
 
     # Conferência pelo HTTP: o documento novo, uma única vez, com tudo o que a minuta pede.
-    anteriores = {n.id for n in alvo.arvore.documentos}
+    anteriores = {n.id for n in alvo.arvore.documentos} - {n.id for n in existentes if retomar}
     novos: list[arvore.No] = []
     for _ in range(CONFERENCIAS):
         atual = cliente.abrir_processo(numero)
@@ -362,3 +330,58 @@ def _esperar_quadro(page, localizar, tentativas: int = 40):
                 continue
         page.wait_for_timeout(250)
     raise ErroSEI("a tela do processo não mostrou o que se esperava (Incluir Documento ou tipos)")
+
+
+def _criar(page, ctx, banco: Banco, alvo: Cadastro, digitos: str, unidade: str | None,
+           acesso: str | None, hipotese: str | None):
+    """Incluir Documento pela barra do processo, como uma pessoa faria (o editor só abre em
+    popup a partir desse conjunto de quadros). Salva o cadastro uma vez e devolve o editor."""
+    painel = _esperar_quadro(page, lambda f: f.get_by_title("Incluir Documento", exact=True).first)
+    painel.get_by_title("Incluir Documento", exact=True).first.click()
+    painel = _esperar_quadro(page, lambda f: f.locator("#frmDocumentoEscolherTipo"))
+    painel.locator("#hdnFiltroSerie").wait_for(state="attached")
+    with painel.expect_navigation(wait_until="domcontentloaded"):
+        painel.evaluate("() => exibirSeries('T')")
+    item = painel.get_by_text(alvo.nome, exact=True)
+    item.wait_for(state="attached")
+    if f"escolher({alvo.serie})" not in (item.get_attribute("onclick") or ""):
+        raise ErroSEI("o tipo na tela não é o conferido")
+    with painel.expect_navigation(wait_until="domcontentloaded"):
+        item.evaluate("el => el.click()")
+    form = painel.locator("#frmDocumentoCadastro")
+    form.wait_for(state="attached")
+    if (form.locator("#hdnIdSerie").input_value() != alvo.serie
+            or form.locator("#hdnIdProcedimento").input_value() != alvo.arvore.raiz.id):
+        raise ErroSEI("processo ou tipo mudou no navegador")
+    if form.locator("#selUnidadesReabertura").is_visible():
+        raise ErroSEI("o processo precisa ser reaberto; confira a caixa antes da inclusão")
+    if acesso:
+        opcao = ACESSOS[acesso]
+        painel.locator(f"label[for={opcao[1:]}]:visible").first.click()
+        if not form.locator(opcao).is_checked():
+            raise ErroSEI(f"o nível de acesso {acesso} não ficou marcado")
+    if not form.locator('input[name="rdoNivelAcesso"]:checked').count():
+        raise ErroSEI("o SEI exige o nível de acesso: informe --acesso")
+    hipoteses = form.locator("#selHipoteseLegal")
+    if hipoteses.is_visible() and hipotese:
+        hipoteses.select_option(label=hipotese)
+    if hipoteses.is_visible() and hipoteses.input_value() in ("", "0", "null"):
+        raise ErroSEI("informe --hipotese com o nome que o SEI mostra")
+
+    if not banco.reservar_inclusao(digitos, alvo.serie, unidade):
+        raise ErroSEI("já houve tentativa para este processo e tipo; confira a árvore antes de repetir")
+    with ctx.expect_page(timeout=ESPERA_EDITOR_MS) as popup:
+        form.locator("#btnSalvar:visible").first.click()
+    return popup.value
+
+
+EDITAR_CONTEUDO = '[title*="Editar Conteúdo" i], [alt*="Editar Conteúdo" i]'
+
+
+def _abrir_editor_existente(page, ctx, arvore_quadro, protocolo: str):
+    """Abre o documento na árvore pelo número SEI e clica em Editar Conteúdo."""
+    arvore_quadro.locator("a").filter(has_text=protocolo).first.click()
+    painel = _esperar_quadro(page, lambda f: f.locator(EDITAR_CONTEUDO).first, tentativas=60)
+    with ctx.expect_page(timeout=ESPERA_EDITOR_MS) as popup:
+        painel.locator(EDITAR_CONTEUDO).first.click()
+    return popup.value

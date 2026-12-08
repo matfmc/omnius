@@ -60,21 +60,34 @@ class Minuta:
         return [" ".join(p) for p in self.paragrafos if p[0].startswith(ABRE_ITALICO)]
 
     @property
-    def negritos(self) -> list[str]:
-        """Trechos que vão em negrito: a assinatura e as menções aos termos da tabela."""
-        trechos = [linha for p in self.paragrafos for linha in p if linha.startswith(ABRE_NEGRITO)]
+    def mencoes(self) -> list[str]:
+        """Menções "Termo de <tipo> <código>" aos termos da tabela, como o corpo as escreve."""
         corpo = "\n".join(" ".join(p) for p in self.paragrafos)
+        trechos = []
         for rotulo, valor in self.campos:
             if not rotulo.startswith("TERMO"):
                 continue
             tipo = _tipo_do_termo(rotulo)
             for codigo in re.split(r"\s*[;,]\s*", valor):
-                if not codigo:
-                    continue
                 mencao = f"{tipo} {codigo}"
-                if mencao.casefold() in corpo.casefold():
+                if codigo and mencao.casefold() in corpo.casefold():
                     trechos.append(corpo[corpo.casefold().index(mencao.casefold()):][:len(mencao)])
         return list(dict.fromkeys(trechos))
+
+    @property
+    def negritos(self) -> list[str]:
+        """Trechos que vão em negrito: a assinatura e as menções aos termos da tabela."""
+        assinatura = [linha for p in self.paragrafos for linha in p if linha.startswith(ABRE_NEGRITO)]
+        return list(dict.fromkeys(assinatura + self.mencoes))
+
+    def pedacos(self, linha: str) -> list[tuple[str, bool]]:
+        """A linha em pedaços (texto, vai em negrito?), separando as menções aos termos.
+        O negrito é ligado e desligado durante a digitação, como o itálico: o editor do SEI
+        não enxerga seleção feita por JavaScript depois."""
+        if not self.mencoes:
+            return [(linha, False)]
+        padrao = "(" + "|".join(re.escape(m) for m in sorted(self.mencoes, key=len, reverse=True)) + ")"
+        return [(t, i % 2 == 1) for i, t in enumerate(re.split(padrao, linha)) if t]
 
 
 def _tipo_do_termo(rotulo: str) -> str:
@@ -164,3 +177,23 @@ def conferir(html: str, minuta: Minuta) -> list[str]:
         if not any(_compacto(t) in n for n in negritos):
             falhas.append(f"negrito: {t[:60]}")
     return falhas
+
+
+def modelo_vazio(html: str) -> bool:
+    """O documento ainda está como o modelo veio: tabela sem valores e nenhum parágrafo
+    escrito depois dela. Só assim o --retomar preenche sem risco de sobrescrever."""
+    arv = HTMLParser(html)
+    tabela = arv.css_first("table")
+    if tabela is None:
+        return False
+    for tr in tabela.css("tr"):
+        tds = tr.css("td")
+        if len(tds) == 2 and _normal(tds[1].text()):
+            return False
+    depois = []
+    no = tabela.next
+    while no is not None:
+        if no.tag == "p" and "Tabela_Texto_Alinhado_Esquerda" not in (no.attributes.get("class") or ""):
+            depois.append(_normal(no.text()))
+        no = no.next
+    return not any(depois)

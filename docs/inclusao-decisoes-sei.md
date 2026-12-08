@@ -103,7 +103,9 @@ EJUNI/CGPRO/ICMBio
 - Linhas seguidas num mesmo bloco ficam no mesmo parágrafo, com quebra de linha.
 - Formatação, pelas regras do piloto: o parágrafo que começa com aspas vai em *itálico*;
   a assinatura (`Equipe de Julgamento...`, `EJUNI/...`) vai em **negrito**; cada menção
-  `Termo de <tipo> <código>` dos termos da tabela vai em **negrito**.
+  `Termo de <tipo> <código>` dos termos da tabela vai em **negrito**. A formatação é ligada
+  e desligada durante a digitação: o editor do SEI não aceita seleção feita depois por
+  JavaScript.
 
 O número da decisão vem do modelo do SEI. Depois de salvar, o comando baixa o documento e
 confere o número no título, cada valor da tabela, cada parágrafo, o itálico e o negrito.
@@ -116,5 +118,12 @@ tabela `inclusao`), e a mesma combinação processo + tipo não é tentada de no
 a mesma pasta de dados.
 
 O lote para no primeiro erro. Se o **Salvar** já tiver sido enviado, confira a árvore
-antes de repetir: quando a decisão já existir, abra **Editar Conteúdo** no mesmo registro.
-Para continuar, prepare uma lista só com os processos pendentes.
+antes de repetir.
+
+Quando a decisão foi criada mas o preenchimento parou (o documento ficou com o modelo
+vazio), rode o mesmo comando com `--retomar`. Ele abre **Editar Conteúdo** nessa decisão e
+preenche, sem criar outra nem consumir outro número. Só funciona se a tentativa foi do
+Omnius (reserva `em_conferencia` no banco) e se a tabela e o corpo ainda estão vazios: o
+Omnius não sobrescreve o que alguém já escreveu.
+
+Para continuar o lote, prepare uma lista só com os processos pendentes.

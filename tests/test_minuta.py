@@ -109,3 +109,15 @@ def test_preenche_editor_de_mentira():
         finally:
             navegador.close()
     assert conferir(f"<html><body>{html}</body></html>", m) == []
+
+
+def test_modelo_vazio_so_quando_nada_foi_escrito():
+    from omnius.minuta import modelo_vazio
+    vazio = f"""<html><body><table><tr><td colspan="2"><p>DECISÃO Nº 7/2026</p></td></tr>
+<tr><td><span>{NUMERO}</span></td><td>&nbsp;</td></tr><tr><td>INTERESSADO</td><td>&nbsp;</td></tr></table>
+<p>&nbsp;</p><p class="Tabela_Texto_Alinhado_Esquerda">O ICMBio informa que...</p></body></html>"""
+    assert modelo_vazio(vazio)
+    assert not modelo_vazio(vazio.replace("<td>&nbsp;</td></tr><tr><td>INTERESSADO",
+                                          "<td>X</td></tr><tr><td>INTERESSADO"))
+    assert not modelo_vazio(vazio.replace("<p>&nbsp;</p>", "<p>Trata-se de...</p>"))
+    assert not modelo_vazio(_gravado())

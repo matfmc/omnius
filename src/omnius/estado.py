@@ -188,6 +188,11 @@ class Banco:
                 "VALUES (?, ?, 'em_conferencia', ?, ?)", (numero, serie, unidade, _agora()))
         return cursor.rowcount == 1
 
+    def estado_inclusao(self, numero: str, serie: str) -> str | None:
+        linha = self.con.execute("SELECT estado FROM inclusao WHERE numero = ? AND serie = ?",
+                                 (numero, serie)).fetchone()
+        return linha[0] if linha else None
+
     def concluir_inclusao(self, numero: str, serie: str, documento: str) -> None:
         with self.con:
             self.con.execute("UPDATE inclusao SET estado = 'ok', documento = ? WHERE numero = ? AND serie = ?",
