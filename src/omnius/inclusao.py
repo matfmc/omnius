@@ -10,8 +10,9 @@ Diferente do resto do Omnius, que só lê, este módulo escreve no SEI. Por isso
   resultado for incerto, a mesma combinação processo + tipo não é tentada de novo, para
   não criar documento repetido. Quem supervisiona confere a árvore e decide.
 
-A minuta (minuta.py) preenche a tabela de identificação do modelo e o corpo, com a
-formatação do piloto (scripts/referencia/preencher-decisao-1a-instancia.cjs). O guia da
+A minuta (minuta.py) traz o conteúdo com a formatação já marcada; o Omnius só a executa
+no modelo e confere. As regras de cada tipo de documento ficam com quem prepara a minuta
+(o Agamemnon, para a Decisão de 1ª instância). O guia da
 operação está em docs/inclusao-decisoes-sei.md.
 """
 from __future__ import annotations
@@ -27,7 +28,7 @@ from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
 from . import arvore
 from .estado import Banco
-from .minuta import ABRE_ITALICO, ABRE_NEGRITO, Minuta, conferir, modelo_vazio
+from .minuta import Minuta, Pedaco, conferir, modelo_vazio
 from .sei import ClienteSEI, ErroSEI, _campos, formatar_processo
 
 ACESSOS = {"publico": "#optPublico", "restrito": "#optRestrito", "sigiloso": "#optSigiloso"}
@@ -158,7 +159,9 @@ def _texto(cliente: ClienteSEI, src: str) -> str:
 
 # -- Editor --------------------------------------------------------------------------
 # Os passos abaixo seguem o preenchimento validado no piloto
-# (scripts/referencia/preencher-decisao-1a-instancia.cjs).
+# (scripts/referencia/preencher-decisao-1a-instancia.cjs). A formatação vem marcada na
+# minuta e é ligada e desligada durante a digitação: o editor do SEI não enxerga seleção
+# feita por JavaScript depois.
 
 CORPO = '[aria-label="Corpo do Documento"][contenteditable=true]'
 ESPERA_EDITOR_MS = 65_000
@@ -167,18 +170,20 @@ _SELECIONAR_CELULA = """el => {
     const r = document.createRange(); r.selectNodeContents(el.querySelector('p') || el);
     const s = getSelection(); s.removeAllRanges(); s.addRange(r);
 }"""
-def _escrever(pagina, linhas: list[str], minuta: Minuta | None = None) -> None:
-    """Digita as linhas (Shift+Enter entre elas). Com a minuta, liga o negrito nas
-    menções aos termos enquanto digita."""
+
+
+def _escrever(pagina, linhas: list[list[Pedaco]]) -> None:
+    """Digita as linhas (Shift+Enter entre elas), com negrito e itálico onde marcados."""
     for i, linha in enumerate(linhas):
         if i:
             pagina.keyboard.press("Shift+Enter")
-        for texto, negrito in (minuta.pedacos(linha) if minuta else [(linha, False)]):
-            if negrito:
-                pagina.keyboard.press("Control+b")
-            pagina.keyboard.insert_text(texto)
-            if negrito:
-                pagina.keyboard.press("Control+b")
+        for pedaco in linha:
+            atalhos = [a for a, ligado in (("Control+b", pedaco.negrito), ("Control+i", pedaco.italico)) if ligado]
+            for atalho in atalhos:
+                pagina.keyboard.press(atalho)
+            pagina.keyboard.insert_text(pedaco.texto)
+            for atalho in atalhos:
+                pagina.keyboard.press(atalho)
 
 
 def preencher(pagina, minuta: Minuta) -> None:
@@ -201,7 +206,7 @@ def preencher(pagina, minuta: Minuta) -> None:
         for celula, texto in ((celulas.nth(1), linha.valor), (celulas.nth(0), linha.rotulo)):
             celula.click()
             celula.evaluate(_SELECIONAR_CELULA)
-            _escrever(pagina, texto)
+            _escrever(pagina, [[Pedaco(t)] for t in texto])
 
     ultimo = corpo.locator(":scope > p").last
     if ultimo.inner_text().strip():
@@ -211,14 +216,7 @@ def preencher(pagina, minuta: Minuta) -> None:
     for i, paragrafo in enumerate(minuta.paragrafos):
         if i:
             pagina.keyboard.press("Enter")
-        atalho = ("Control+i" if paragrafo[0].startswith(ABRE_ITALICO)
-                  else "Control+b" if paragrafo[0].startswith(ABRE_NEGRITO) else None)
-        if atalho:
-            pagina.keyboard.press(atalho)
-        # A assinatura já vai toda em negrito: sem ligar e desligar por dentro.
-        _escrever(pagina, paragrafo, None if atalho == "Control+b" else minuta)
-        if atalho:
-            pagina.keyboard.press(atalho)
+        _escrever(pagina, paragrafo)
 
     # A mesma conferência que roda depois de salvar, aqui só a da formatação.
     falhas = [f for f in conferir(f"<body>{corpo.inner_html()}</body>", minuta)

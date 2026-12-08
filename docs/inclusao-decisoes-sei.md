@@ -25,18 +25,19 @@ SEI ainda precisa ser testada.
 
 ## Como preparar o conteúdo
 
-- Use a decisão de exemplo como referência de estrutura e formatação. Associe cada minuta
-  ao seu processo pelo número completo.
+O conteúdo e as regras da decisão ficam no **Agamemnon**: a equipe escreve um rascunho sem
+marcação, e `agamemnon.decisao` aplica as regras (tabela, itálico, negrito), confere o
+conteúdo e grava a minuta marcada que o Omnius usa. O guia do rascunho e das regras está no
+README do Agamemnon, em "Decisões de 1ª instância".
+
+- Use a decisão de exemplo como referência de estrutura. Associe cada rascunho ao seu
+  processo pelo número completo.
 - Confira os termos na árvore e leia a descrição no próprio termo. Em documento
   digitalizado, confira a imagem. Use o relatório de fiscalização ou o auto de infração
   para confirmar dados quando necessário.
-- Preencha a tabela com os dados aplicáveis. No piloto, o rótulo do campo **AUTO DE
-  INFRAÇÃO** virou **TERMO DE EMBARGO**, com o código do termo, e o dispositivo tratou da
-  homologação do embargo.
-- Use **negrito** na identificação dos termos e da equipe julgadora. Use *itálico* em toda
-  descrição citada. Mantenha o relato restrito aos termos e às informações necessárias à
-  decisão.
-- O DOCX consolidado serve como fonte de consulta. A extração automática das minutas do
+- Mantenha o relato restrito aos termos e às informações necessárias à decisão (no piloto,
+  o parágrafo sobre o relatório de fiscalização e o mapa foi retirado).
+- O DOCX consolidado serve como fonte de consulta. A extração automática dos rascunhos do
   DOCX ainda está pendente.
 
 ## Instruções de preenchimento (referência)
@@ -74,42 +75,38 @@ Cada processo conferido ou criado, e cada erro, vai para o log do dia em `logs/`
 a dependência opcional (`uv sync --extra inclusao`). Informe `--acesso publico|restrito|sigiloso`
 e, quando o formulário exigir, `--hipotese` com o rótulo do SEI.
 
-A pasta tem um TXT UTF-8 por processo, nomeado pelos 17 dígitos (ex.:
-`99999000001202611.txt`). O primeiro bloco é a tabela; os blocos seguintes, separados por
-linha em branco, são os parágrafos:
+A pasta tem uma minuta **marcada** por processo, nomeada pelos 17 dígitos (ex.:
+`99999000001202611.txt`), como o Agamemnon gera. O Omnius não decide formatação: executa o
+que está marcado. O formato completo está em `src/omnius/minuta.py`:
 
 ```text
 PROCESSO 99999.000001/2026-11
 INTERESSADO: AUTOR NÃO IDENTIFICADO
-TERMO DE EMBARGO: ABCD1234
+CPF: -------
+AUTO DE INFRAÇÃO => TERMO DE EMBARGO: ABCD1234
 UNIDADE DE CONSERVAÇÃO: PARQUE NACIONAL FICTÍCIO
 
-Trata-se de processo administrativo instaurado [...] a partir do Termo de Embargo ABCD1234 [...]:
+Trata-se de processo administrativo instaurado [...] a partir do **Termo de Embargo ABCD1234** [...]:
 
-“Descrição da infração copiada do termo.”
+*“Descrição da infração copiada do termo.”*
 
-Decide-se pela homologação do Termo de Embargo ABCD1234. [...]
+Decide-se pela homologação do **Termo de Embargo ABCD1234**. [...]
 
-Equipe de Julgamento Unificada de Primeira Instância
-EJUNI/CGPRO/ICMBio
+**Equipe de Julgamento Unificada de Primeira Instância**
+**EJUNI/CGPRO/ICMBio**
 ```
 
 - A linha `PROCESSO` tem de ser a do processo do arquivo; minuta trocada é recusada antes
   de ir ao SEI. Todas as minutas do lote são lidas antes do login.
-- Sem `CPF`, a tabela recebe `-------`, como no piloto.
-- As linhas que começam com `TERMO` (ex.: `TERMO DE EMBARGO`, `TERMOS DE APREENSÃO`) vão
-  juntas para a linha **AUTO DE INFRAÇÃO** do modelo, com o rótulo trocado. Vários códigos
-  na mesma linha ficam separados por `;`.
+- `RÓTULO: valor` preenche a linha com esse rótulo; `NO MODELO => FINAL: valor` preenche a
+  linha que o modelo chama de NO MODELO e troca o rótulo; ` | ` separa linhas na mesma célula.
 - Linhas seguidas num mesmo bloco ficam no mesmo parágrafo, com quebra de linha.
-- Formatação, pelas regras do piloto: o parágrafo que começa com aspas vai em *itálico*;
-  a assinatura (`Equipe de Julgamento...`, `EJUNI/...`) vai em **negrito**; cada menção
-  `Termo de <tipo> <código>` dos termos da tabela e o nome da *Equipe de Julgamento
-  Unificada de Primeira Instância*, onde aparecerem, vão em **negrito**. A formatação é ligada
-  e desligada durante a digitação: o editor do SEI não aceita seleção feita depois por
-  JavaScript.
+- `**texto**` vai em negrito e `*texto*` em itálico. A formatação é ligada e desligada
+  durante a digitação: o editor do SEI não aceita seleção feita depois por JavaScript.
 
 O número da decisão vem do modelo do SEI. Depois de salvar, o comando baixa o documento e
-confere o número no título, cada valor da tabela, cada parágrafo, o itálico e o negrito.
+confere o número no título, cada valor da tabela, cada parágrafo e cada trecho marcado
+(contando as ocorrências: o mesmo texto em negrito num lugar não cobre outro).
 Só então a inclusão fica `ok` no banco.
 
 ### Quando algo dá errado

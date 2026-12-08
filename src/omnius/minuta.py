@@ -1,46 +1,50 @@
-"""Minuta de decisão: o TXT que quem julga escreve, lido para preencher o modelo do SEI.
+"""Minuta: o conteúdo de um documento interno, já com a formatação marcada, que o Omnius
+escreve no modelo do SEI e depois confere.
+
+O Omnius não decide formatação nem conteúdo: só executa o que a minuta marca. As regras de
+cada tipo de documento (o que vai em negrito, que linha da tabela recebe os termos etc.)
+ficam com quem prepara a minuta (o Agamemnon, para a Decisão de 1ª instância).
 
 Formato (UTF-8, um arquivo por processo, nomeado pelos 17 dígitos):
 
-    PROCESSO 99999.999999/2026-99
+    PROCESSO 99999.000001/2026-11
     INTERESSADO: AUTOR NÃO IDENTIFICADO
-    TERMO DE EMBARGO: ABCD1234
+    CPF: -------
+    AUTO DE INFRAÇÃO => TERMO DE EMBARGO: ABCD1234
     UNIDADE DE CONSERVAÇÃO: PARQUE NACIONAL X
 
-    Primeiro parágrafo do corpo...
+    Trata-se de processo instaurado a partir do **Termo de Embargo ABCD1234**. Consta:
 
-    “Descrição citada do termo, que vai em itálico.”
+    *“Descrição citada do termo.”*
 
-    Equipe de Julgamento Unificada de Primeira Instância
-    EJUNI/CGPRO/ICMBio
+    **Equipe de Julgamento Unificada de Primeira Instância**
+    **EJUNI/CGPRO/ICMBio**
 
-O primeiro bloco é a tabela de identificação (uma linha por campo, RÓTULO: valor); os
-blocos seguintes, separados por linha em branco, são os parágrafos. Linhas seguidas num
-mesmo bloco ficam no mesmo parágrafo, com quebra de linha.
+Primeiro bloco, a tabela de identificação do modelo:
+- `PROCESSO <número>` confere que a minuta é do processo e preenche a linha do processo
+  (achada pelo número ou pelo rótulo PROCESSO);
+- `RÓTULO: valor` preenche a linha com esse rótulo;
+- `NO MODELO => FINAL: valor` preenche a linha que o modelo chama de NO MODELO e troca o
+  rótulo para FINAL;
+- ` | ` separa linhas dentro da mesma célula (`A | B: 1 | 2`).
 
-A formatação segue as regras do piloto (scripts/referencia/preencher-decisao-1a-instancia.cjs):
-parágrafo que começa com aspas vai em itálico; a assinatura da equipe vai em negrito; cada
-menção "Termo de <tipo> <código>" dos termos da tabela vai em negrito.
+Blocos seguintes, separados por linha em branco: os parágrafos. Linhas seguidas num mesmo
+bloco ficam no mesmo parágrafo, com quebra de linha. `**texto**` vai em negrito e `*texto*`
+em itálico; as marcas não se aninham.
 """
 from __future__ import annotations
 
 import re
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
 from .sei import ErroSEI, formatar_processo
 
-# Rótulos do modelo da Decisão de 1ª instância no SEI.
 ROTULO_PROCESSO = "PROCESSO"
-ROTULO_TERMOS_MODELO = "AUTO DE INFRAÇÃO"   # a linha do modelo que recebe os termos
-PADROES = {"CPF": "-------"}                 # o piloto usa traços quando não há CPF
-ABRE_ITALICO = ("“", '"')
-ABRE_NEGRITO = ("Equipe de Julgamento", "EJUNI/")
-# Vão em negrito onde aparecerem no corpo, também no meio do parágrafo (no piloto, a
-# equipe julgadora no "Considerando" da competência).
-NEGRITO_NO_TEXTO = ("Equipe de Julgamento Unificada de Primeira Instância",)
+SEPARADOR_CELULA = "|"
+_MARCA = re.compile(r"\*\*(.+?)\*\*|\*(.+?)\*")
 
 
 @dataclass
@@ -52,53 +56,53 @@ class Linha:
 
 
 @dataclass
+class Pedaco:
+    texto: str
+    negrito: bool = False
+    italico: bool = False
+
+
+@dataclass
 class Minuta:
     processo: str
-    campos: list[tuple[str, str]]
-    paragrafos: list[list[str]]                     # cada parágrafo: suas linhas
-    linhas: list[Linha] = field(default_factory=list)
+    linhas: list[Linha]
+    paragrafos: list[list[list[Pedaco]]]    # parágrafo -> linhas -> pedaços
 
-    @property
-    def italicos(self) -> list[str]:
-        return [" ".join(p) for p in self.paragrafos if p[0].startswith(ABRE_ITALICO)]
+    @staticmethod
+    def texto(paragrafo: list[list[Pedaco]]) -> str:
+        return " ".join("".join(p.texto for p in linha) for linha in paragrafo)
 
-    @property
-    def mencoes(self) -> list[str]:
-        """Trechos em negrito no meio do texto: as menções "Termo de <tipo> <código>" aos
-        termos da tabela e o nome da equipe julgadora, como o corpo os escreve."""
-        corpo = "\n".join(" ".join(p) for p in self.paragrafos)
-        trechos = [t for t in NEGRITO_NO_TEXTO if t in corpo]
-        for rotulo, valor in self.campos:
-            if not rotulo.startswith("TERMO"):
-                continue
-            tipo = _tipo_do_termo(rotulo)
-            for codigo in re.split(r"\s*[;,]\s*", valor):
-                mencao = f"{tipo} {codigo}"
-                if codigo and mencao.casefold() in corpo.casefold():
-                    trechos.append(corpo[corpo.casefold().index(mencao.casefold()):][:len(mencao)])
-        return list(dict.fromkeys(trechos))
-
-    @property
-    def negritos(self) -> list[str]:
-        """Trechos que vão em negrito: a assinatura e as menções aos termos da tabela."""
-        assinatura = [linha for p in self.paragrafos for linha in p if linha.startswith(ABRE_NEGRITO)]
-        return list(dict.fromkeys(assinatura + self.mencoes))
-
-    def pedacos(self, linha: str) -> list[tuple[str, bool]]:
-        """A linha em pedaços (texto, vai em negrito?), separando as menções aos termos.
-        O negrito é ligado e desligado durante a digitação, como o itálico: o editor do SEI
-        não enxerga seleção feita por JavaScript depois."""
-        if not self.mencoes:
-            return [(linha, False)]
-        padrao = "(" + "|".join(re.escape(m) for m in sorted(self.mencoes, key=len, reverse=True)) + ")"
-        return [(t, i % 2 == 1) for i, t in enumerate(re.split(padrao, linha)) if t]
+    def marcados(self, negrito: bool) -> list[str]:
+        """Cada trecho em negrito (ou itálico), uma vez por ocorrência."""
+        return [p.texto for par in self.paragrafos for linha in par for p in linha
+                if (p.negrito if negrito else p.italico)]
 
 
-def _tipo_do_termo(rotulo: str) -> str:
-    """'TERMOS DE APREENSÃO' -> 'Termo de Apreensão' (como o texto corrido cita)."""
-    palavras = rotulo.split()[1:]
-    return " ".join(["Termo", *(p.casefold() if p.casefold() in ("de", "da", "do")
-                                else "/".join(s.capitalize() for s in p.split("/")) for p in palavras)])
+def _pedacos(linha: str, numero: str) -> list[Pedaco]:
+    pedacos, pos = [], 0
+    for m in _MARCA.finditer(linha):
+        if m.start() > pos:
+            pedacos.append(Pedaco(linha[pos:m.start()]))
+        pedacos.append(Pedaco(m[1], negrito=True) if m[1] is not None else Pedaco(m[2], italico=True))
+        pos = m.end()
+    if pos < len(linha):
+        pedacos.append(Pedaco(linha[pos:]))
+    if any("*" in p.texto for p in pedacos):
+        raise ErroSEI(f"marca * sem par ou aninhada na minuta de {numero}: {linha[:60]}")
+    return pedacos
+
+
+def _linha_da_tabela(texto: str, numero: str) -> Linha:
+    rotulo, sep, valor = texto.partition(":")
+    if not sep or not valor.strip():
+        raise ErroSEI(f"linha da tabela sem 'RÓTULO: valor' na minuta de {numero}: {texto}")
+    modelo, troca, final = rotulo.partition("=>")
+    if not troca:
+        final = modelo
+    rotulos = [r.strip().upper() for r in final.split(SEPARADOR_CELULA)]
+    valores = [v.strip() for v in valor.split(SEPARADOR_CELULA)]
+    procura = [modelo.strip().upper()] if troca else []
+    return Linha(procura + [rotulos[0]], rotulos, valores)
 
 
 def ler_minuta(texto: str, numero: str) -> Minuta:
@@ -112,39 +116,13 @@ def ler_minuta(texto: str, numero: str) -> Minuta:
         raise ErroSEI(f"a minuta de {numero} não começa pela linha PROCESSO <número>")
     if formatar_processo(m[1]) != formatar_processo(numero):
         raise ErroSEI(f"a minuta nomeada {numero} é do processo {m[1]}")
-    campos = []
-    for l in cabecalho[1:]:
-        rotulo, sep, valor = l.partition(":")
-        if not sep or not valor.strip():
-            raise ErroSEI(f"linha da tabela sem 'RÓTULO: valor' na minuta de {numero}: {l}")
-        campos.append((rotulo.strip().upper(), valor.strip()))
-    paragrafos = [[l.strip() for l in b.splitlines() if l.strip()] for b in blocos[1:]]
+    processo = formatar_processo(numero)
+    linhas = [Linha([processo, ROTULO_PROCESSO], [ROTULO_PROCESSO], [processo])]
+    linhas += [_linha_da_tabela(l, numero) for l in cabecalho[1:]]
+    paragrafos = [[_pedacos(l.strip(), numero) for l in b.splitlines() if l.strip()] for b in blocos[1:]]
     if not paragrafos:
         raise ErroSEI(f"a minuta de {numero} não tem corpo depois da tabela")
-    minuta = Minuta(formatar_processo(numero), campos, paragrafos)
-    minuta.linhas = _linhas(minuta)
-    return minuta
-
-
-def _linhas(minuta: Minuta) -> list[Linha]:
-    """A tabela na ordem do modelo. A linha do processo é achada pelo número ou pelo
-    rótulo; os termos vão todos para a linha AUTO DE INFRAÇÃO do modelo, com o rótulo
-    trocado (no piloto, TERMO DE EMBARGO)."""
-    linhas = [Linha([minuta.processo, ROTULO_PROCESSO], [ROTULO_PROCESSO], [minuta.processo])]
-    dados = dict(minuta.campos)
-    termos = [(r, v) for r, v in minuta.campos if r.startswith("TERMO")]
-    for rotulo in ("INTERESSADO", "CPF"):
-        valor = dados.get(rotulo) or PADROES.get(rotulo)
-        if not valor:
-            raise ErroSEI(f"a minuta de {minuta.processo} não informa {rotulo}")
-        linhas.append(Linha([rotulo], [rotulo], [valor]))
-    if termos:
-        linhas.append(Linha([ROTULO_TERMOS_MODELO, *(r for r, _ in termos)],
-                            [r for r, _ in termos], [v for _, v in termos]))
-    for rotulo, valor in minuta.campos:
-        if rotulo not in ("INTERESSADO", "CPF") and not rotulo.startswith("TERMO"):
-            linhas.append(Linha([rotulo], [rotulo], [valor]))
-    return linhas
+    return Minuta(processo, linhas, paragrafos)
 
 
 def _normal(texto: str) -> str:
@@ -152,18 +130,18 @@ def _normal(texto: str) -> str:
     return " ".join(texto.split())
 
 
-def _dentro_de_negrito(no) -> bool:
-    pai = no.parent
-    while pai is not None:
-        if pai.tag in ("strong", "b"):
-            return True
-        pai = pai.parent
-    return False
-
-
 def _compacto(texto: str) -> str:
     """Sem espaço nenhum: o HTML do SEI separa (ou não) as marcações de formas variadas."""
     return "".join(_normal(texto).split())
+
+
+def _fora_de_outra(no, tags: tuple[str, ...]) -> bool:
+    pai = no.parent
+    while pai is not None:
+        if pai.tag in tags:
+            return False
+        pai = pai.parent
+    return True
 
 
 def conferir(html: str, minuta: Minuta) -> list[str]:
@@ -173,25 +151,22 @@ def conferir(html: str, minuta: Minuta) -> list[str]:
     celulas = [_normal(td.text(separator=" ")) for td in arv.css("table td")]
     for linha in minuta.linhas:
         rotulo, valor = _normal(" ".join(linha.rotulo)), _normal(" ".join(linha.valor))
-        if not any(c == rotulo for c in celulas):
+        if rotulo not in celulas:
             falhas.append(f"rótulo da tabela: {rotulo}")
-        if not any(c == valor for c in celulas):
+        if valor not in celulas:
             falhas.append(f"valor da tabela: {valor}")
     corpo = _compacto("".join(p.text() for p in arv.css("p")))
     for p in minuta.paragrafos:
-        if _compacto("".join(p)) not in corpo:
-            falhas.append(f"parágrafo: {p[0][:60]}")
-    italicos = _compacto("".join(n.text() for n in arv.css("i, em")))
-    for t in minuta.italicos:
-        if _compacto(t) not in italicos:
-            falhas.append(f"itálico: {t[:60]}")
-    # Conta as ocorrências: o mesmo texto em negrito num lugar não cobre outro (o nome da
-    # equipe aparece no meio de um parágrafo e na assinatura).
-    negritos = _compacto("|".join(n.text() for n in arv.css("strong, b") if not _dentro_de_negrito(n)))
-    texto_minuta = _compacto("|".join(" ".join(p) for p in minuta.paragrafos))
-    for t in minuta.negritos:
-        if negritos.count(_compacto(t)) < texto_minuta.count(_compacto(t)):
-            falhas.append(f"negrito: {t[:60]}")
+        if _compacto(Minuta.texto(p)) not in corpo:
+            falhas.append(f"parágrafo: {Minuta.texto(p)[:60]}")
+    # Conta as ocorrências: o mesmo texto marcado num lugar não cobre outro (o nome da
+    # equipe no meio de um parágrafo e na assinatura, por exemplo).
+    for negrito, tags, nome in ((True, ("strong", "b"), "negrito"), (False, ("em", "i"), "itálico")):
+        achados = _compacto("|".join(n.text() for n in arv.css(", ".join(tags)) if _fora_de_outra(n, tags)))
+        pedidos = minuta.marcados(negrito)
+        for t in dict.fromkeys(pedidos):
+            if achados.count(_compacto(t)) < pedidos.count(t):
+                falhas.append(f"{nome}: {t[:60]}")
     return falhas
 
 

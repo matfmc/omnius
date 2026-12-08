@@ -141,7 +141,9 @@ uv run omnius --unidade "EI CT Itaituba" incluir-documento --lista processos.txt
 
 A caixa vem sempre de `--unidade`, nunca da padrão. Com `--gravar --minutas PASTA`
 (requer `uv sync --extra inclusao` e o Microsoft Edge), cria o documento e preenche a
-tabela e o corpo do modelo com a minuta de cada processo, com a formatação do piloto. A tentativa fica reservada no banco antes do Salvar, para
+tabela e o corpo do modelo com a minuta de cada processo. A minuta chega com a formatação
+marcada (`**negrito**`, `*itálico*`): as regras da decisão ficam no Agamemnon, que gera as
+minutas, e o Omnius só executa e confere. A tentativa fica reservada no banco antes do Salvar, para
 não criar documento repetido, e cada resultado vai para o log.
 
 O caminho no SEI, a preparação das minutas, a gravação e o que fazer quando algo falha estão
