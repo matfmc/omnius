@@ -103,7 +103,8 @@ EJUNI/CGPRO/ICMBio
 - Linhas seguidas num mesmo bloco ficam no mesmo parágrafo, com quebra de linha.
 - Formatação, pelas regras do piloto: o parágrafo que começa com aspas vai em *itálico*;
   a assinatura (`Equipe de Julgamento...`, `EJUNI/...`) vai em **negrito**; cada menção
-  `Termo de <tipo> <código>` dos termos da tabela vai em **negrito**. A formatação é ligada
+  `Termo de <tipo> <código>` dos termos da tabela e o nome da *Equipe de Julgamento
+  Unificada de Primeira Instância*, onde aparecerem, vão em **negrito**. A formatação é ligada
   e desligada durante a digitação: o editor do SEI não aceita seleção feita depois por
   JavaScript.
 

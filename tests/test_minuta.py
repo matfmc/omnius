@@ -13,6 +13,8 @@ UNIDADE DE CONSERVAÇÃO: PARQUE NACIONAL FICTÍCIO
 
 Trata-se de processo instaurado a partir do Termo de Embargo ABCD1234 (SEI nº 1), de autoria desconhecida. Consta do termo:
 
+Considerando que o julgamento é da Equipe de Julgamento Unificada de Primeira Instância – EJUNI;
+
 “Desmatar 1,0 ha conforme mapa em anexo.”
 
 Decide-se pela homologação do Termo de Embargo ABCD1234.
@@ -32,7 +34,7 @@ def test_le_tabela_e_paragrafos():
         (["UNIDADE DE CONSERVAÇÃO"], ["PARQUE NACIONAL FICTÍCIO"]),
     ]
     assert m.linhas[3].procura[0] == "AUTO DE INFRAÇÃO"            # linha do modelo que recebe os termos
-    assert len(m.paragrafos) == 4 and m.paragrafos[-1] == ["Equipe de Julgamento Unificada de Primeira Instância",
+    assert len(m.paragrafos) == 5 and m.paragrafos[-1] == ["Equipe de Julgamento Unificada de Primeira Instância",
                                                             "EJUNI/CGPRO/ICMBio"]
     assert m.italicos == ["“Desmatar 1,0 ha conforme mapa em anexo.”"]
     assert set(m.negritos) == {"Termo de Embargo ABCD1234", "Equipe de Julgamento Unificada de Primeira Instância",
@@ -68,6 +70,7 @@ def _gravado(negrito_termo=True, italico=True) -> str:
 <tr><td>UNIDADE DE CONSERVAÇÃO</td><td>PARQUE NACIONAL FICTÍCIO</td></tr></table>
 <p>Trata-se de processo instaurado a partir do {termo} (SEI nº 1), de autoria desconhecida. Consta do termo:</p>
 <p>{f"<i>{citacao}</i>" if italico else citacao}</p>
+<p>Considerando que o julgamento é da <strong>Equipe de Julgamento Unificada de Primeira Instância</strong> – EJUNI;</p>
 <p>Decide-se pela homologação do {termo}.</p>
 <p><strong>Equipe de Julgamento Unificada de Primeira Instância</strong><br><strong>EJUNI/CGPRO/ICMBio</strong></p>
 </body></html>"""
@@ -106,6 +109,8 @@ def test_preenche_editor_de_mentira():
             pagina.set_content(EDITOR)
             preencher(pagina, m)
             html = pagina.locator(CORPO).inner_html()
+            considerando = pagina.locator(f"{CORPO} p").filter(has_text="Considerando")
+            assert considerando.locator("strong, b").inner_text() ==                 "Equipe de Julgamento Unificada de Primeira Instância"   # negrito no meio do parágrafo
         finally:
             navegador.close()
     assert conferir(f"<html><body>{html}</body></html>", m) == []
@@ -121,3 +126,11 @@ def test_modelo_vazio_so_quando_nada_foi_escrito():
                                           "<td>X</td></tr><tr><td>INTERESSADO"))
     assert not modelo_vazio(vazio.replace("<p>&nbsp;</p>", "<p>Trata-se de...</p>"))
     assert not modelo_vazio(_gravado())
+
+
+def test_negrito_conta_cada_ocorrencia():
+    """O nome da equipe em negrito na assinatura não cobre o do meio do parágrafo."""
+    m = ler_minuta(MINUTA, NUMERO)
+    sem_meio = _gravado().replace("<strong>Equipe de Julgamento Unificada de Primeira Instância</strong> – EJUNI",
+                                  "Equipe de Julgamento Unificada de Primeira Instância – EJUNI")
+    assert conferir(sem_meio, m) == ["negrito: Equipe de Julgamento Unificada de Primeira Instância"]

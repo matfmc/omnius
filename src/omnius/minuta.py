@@ -38,6 +38,9 @@ ROTULO_TERMOS_MODELO = "AUTO DE INFRAÇÃO"   # a linha do modelo que recebe os 
 PADROES = {"CPF": "-------"}                 # o piloto usa traços quando não há CPF
 ABRE_ITALICO = ("“", '"')
 ABRE_NEGRITO = ("Equipe de Julgamento", "EJUNI/")
+# Vão em negrito onde aparecerem no corpo, também no meio do parágrafo (no piloto, a
+# equipe julgadora no "Considerando" da competência).
+NEGRITO_NO_TEXTO = ("Equipe de Julgamento Unificada de Primeira Instância",)
 
 
 @dataclass
@@ -61,9 +64,10 @@ class Minuta:
 
     @property
     def mencoes(self) -> list[str]:
-        """Menções "Termo de <tipo> <código>" aos termos da tabela, como o corpo as escreve."""
+        """Trechos em negrito no meio do texto: as menções "Termo de <tipo> <código>" aos
+        termos da tabela e o nome da equipe julgadora, como o corpo os escreve."""
         corpo = "\n".join(" ".join(p) for p in self.paragrafos)
-        trechos = []
+        trechos = [t for t in NEGRITO_NO_TEXTO if t in corpo]
         for rotulo, valor in self.campos:
             if not rotulo.startswith("TERMO"):
                 continue
@@ -148,6 +152,15 @@ def _normal(texto: str) -> str:
     return " ".join(texto.split())
 
 
+def _dentro_de_negrito(no) -> bool:
+    pai = no.parent
+    while pai is not None:
+        if pai.tag in ("strong", "b"):
+            return True
+        pai = pai.parent
+    return False
+
+
 def _compacto(texto: str) -> str:
     """Sem espaço nenhum: o HTML do SEI separa (ou não) as marcações de formas variadas."""
     return "".join(_normal(texto).split())
@@ -172,9 +185,12 @@ def conferir(html: str, minuta: Minuta) -> list[str]:
     for t in minuta.italicos:
         if _compacto(t) not in italicos:
             falhas.append(f"itálico: {t[:60]}")
-    negritos = [_compacto(n.text()) for n in arv.css("strong, b")]
+    # Conta as ocorrências: o mesmo texto em negrito num lugar não cobre outro (o nome da
+    # equipe aparece no meio de um parágrafo e na assinatura).
+    negritos = _compacto("|".join(n.text() for n in arv.css("strong, b") if not _dentro_de_negrito(n)))
+    texto_minuta = _compacto("|".join(" ".join(p) for p in minuta.paragrafos))
     for t in minuta.negritos:
-        if not any(_compacto(t) in n for n in negritos):
+        if negritos.count(_compacto(t)) < texto_minuta.count(_compacto(t)):
             falhas.append(f"negrito: {t[:60]}")
     return falhas
 

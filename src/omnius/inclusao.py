@@ -220,12 +220,11 @@ def preencher(pagina, minuta: Minuta) -> None:
         if atalho:
             pagina.keyboard.press(atalho)
 
-    for texto in minuta.italicos:
-        if not corpo.locator("em, i").filter(has_text=texto[:40]).count():
-            raise ErroSEI(f"o itálico não pegou: {texto[:60]}")
-    for texto in minuta.negritos:
-        if not corpo.locator("strong, b").filter(has_text=texto).count():
-            raise ErroSEI(f"o negrito não pegou: {texto[:60]}")
+    # A mesma conferência que roda depois de salvar, aqui só a da formatação.
+    falhas = [f for f in conferir(f"<body>{corpo.inner_html()}</body>", minuta)
+              if f.startswith(("itálico", "negrito"))]
+    if falhas:
+        raise ErroSEI(f"a formatação não pegou: {'; '.join(falhas)}")
 
 
 def incluir(cliente: ClienteSEI, banco: Banco, alvo: Cadastro, minuta: Minuta,
