@@ -876,13 +876,14 @@ def incluir_documento(
     minutas: Annotated[Optional[Path], typer.Option(
         help="Pasta com um TXT UTF-8 por processo, nomeado pelos 17 dígitos.")] = None,
     gravar: Annotated[bool, typer.Option(
-        "--gravar", help="EXPERIMENTAL: cria o documento no SEI e escreve a minuta.")] = False,
+        "--gravar", help="Cria o documento no SEI e preenche o modelo com a minuta.")] = False,
     acesso: Annotated[Optional[str], typer.Option(help="Nível de acesso: publico, restrito ou sigiloso.")] = None,
     hipotese: Annotated[Optional[str], typer.Option(help="Hipótese legal, como o SEI a mostra.")] = None,
 ) -> None:
     """Confere, processo a processo, o caminho até o formulário Gerar Documento, sem salvar.
-    Com --gravar (experimental), cria o documento e escreve a minuta de cada processo."""
+    Com --gravar, cria o documento e preenche a tabela e o corpo com a minuta de cada processo."""
     from .inclusao import ACESSOS, cadastro, incluir, ler_lote
+    from .minuta import ler_minuta
 
     # Único comando que escreve no SEI: a caixa tem de ser escolhida, nunca a padrão.
     if not (_opcoes["unidade"] or "").strip() or not tipo.strip():
@@ -893,6 +894,9 @@ def incluir_documento(
         raise typer.BadParameter(f"--acesso deve ser {', '.join(ACESSOS)}")
     try:
         lote = ler_lote(processo or [], lista, minutas)
+        # Toda minuta é lida e conferida antes de ir ao SEI: erro de formato não para o
+        # lote no meio.
+        lidas = {n: ler_minuta(t, n) for n, t in lote.items()} if minutas else {}
     except (OSError, ErroSEI) as e:
         raise typer.BadParameter(str(e)) from e
     if gravar:
@@ -908,13 +912,13 @@ def incluir_documento(
     numero = None
     try:
         cliente.login()
-        for i, (numero, texto) in enumerate(lote.items(), 1):
+        for i, numero in enumerate(lote, 1):
             alvo = cadastro(cliente, numero, tipo)
             if not gravar:
                 registrar("inclusao", numero=numero, status="conferido", tipo=alvo.nome, serie=alvo.serie)
                 typer.echo(f"[{i}/{len(lote)}] {numero} cadastro conferido ({alvo.nome}); parado antes de Salvar")
                 continue
-            documento = incluir(cliente, banco, alvo, numero, texto, acesso, hipotese)
+            documento = incluir(cliente, banco, alvo, lidas[numero], acesso, hipotese)
             registrar("inclusao", numero=numero, status="criado", tipo=alvo.nome, serie=alvo.serie,
                       documento=documento)
             typer.echo(f"[{i}/{len(lote)}] {numero} criado: {documento}")

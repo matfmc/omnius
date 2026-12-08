@@ -1,8 +1,8 @@
 // REFERÊNCIA: instruções de preenchimento da "Decisão de Julgamento - 1ª Instância" no editor do SEI.
 //
 // Não faz parte do Omnius e não roda pelo `omnius`. É o script do piloto (lote de 2026) que
-// criou as decisões e as preencheu no editor com sucesso; fica aqui como a receita validada
-// para quando o `incluir-documento --gravar` passar a preencher o modelo da decisão.
+// criou as decisões e as preencheu no editor com sucesso. O `incluir-documento --gravar`
+// segue estes passos em Python (inclusao.preencher); este arquivo fica como a receita original.
 //
 // O que ele faz, na ordem:
 //  1. Pesquisa o processo, abre Incluir Documento > Exibir todos os tipos e escolhe o tipo.

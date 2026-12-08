@@ -10,10 +10,9 @@ Diferente do resto do Omnius, que só lê, este módulo escreve no SEI. Por isso
   resultado for incerto, a mesma combinação processo + tipo não é tentada de novo, para
   não criar documento repetido. Quem supervisiona confere a árvore e decide.
 
-O guia da operação está em docs/inclusao-decisoes-sei.md. A gravação ainda é
-experimental: o editor do modelo de Decisão de 1ª instância traz uma tabela já
-preenchida, e o preenchimento validado no piloto está em
-scripts/referencia/preencher-decisao-1a-instancia.cjs.
+A minuta (minuta.py) preenche a tabela de identificação do modelo e o corpo, com a
+formatação do piloto (scripts/referencia/preencher-decisao-1a-instancia.cjs). O guia da
+operação está em docs/inclusao-decisoes-sei.md.
 """
 from __future__ import annotations
 
@@ -28,12 +27,11 @@ from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
 from . import arvore
 from .estado import Banco
+from .minuta import ABRE_ITALICO, ABRE_NEGRITO, Minuta, conferir
 from .sei import ClienteSEI, ErroSEI, _campos, formatar_processo
 
 ACESSOS = {"publico": "#optPublico", "restrito": "#optRestrito", "sigiloso": "#optSigiloso"}
 DECISAO_1A_INSTANCIA = "Decisão de Julgamento - 1ª Instância"
-# Marcador que a minuta pode usar para receber o número que o SEI deu à decisão.
-MARCA_NUMERO = "{{NUMERO_DECISAO}}"
 # Depois do Salvar, quantas vezes e de quanto em quanto tempo reler a árvore e o documento.
 CONFERENCIAS = 6
 ESPERA_CONFERENCIA = 2.0
@@ -154,16 +152,100 @@ def numero_decisao(conteudo: str) -> str:
 
 
 def _texto(cliente: ClienteSEI, src: str) -> str:
-    """Texto corrido do documento, como o SEI o mostra na árvore."""
-    resposta = cliente.baixar(src)
-    return " ".join(HTMLParser(resposta.content.decode("latin1")).text(separator=" ").split())
+    """HTML do documento, como o SEI o mostra na árvore."""
+    return cliente.baixar(src).content.decode("latin1")
 
 
-def incluir(cliente: ClienteSEI, banco: Banco, alvo: Cadastro, numero: str, texto: str,
+# -- Editor --------------------------------------------------------------------------
+# Os passos abaixo seguem o preenchimento validado no piloto
+# (scripts/referencia/preencher-decisao-1a-instancia.cjs).
+
+CORPO = '[aria-label="Corpo do Documento"][contenteditable=true]'
+ESPERA_EDITOR_MS = 65_000
+
+_SELECIONAR_CELULA = """el => {
+    const r = document.createRange(); r.selectNodeContents(el.querySelector('p') || el);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+}"""
+# Seleciona a próxima ocorrência do trecho fora de negrito; false quando não há mais.
+_SELECIONAR_TRECHO = """(raiz, t) => {
+    const w = document.createTreeWalker(raiz, NodeFilter.SHOW_TEXT);
+    for (let n; n = w.nextNode();) {
+        const i = n.data.indexOf(t);
+        if (i < 0 || n.parentElement.closest('strong,b')) continue;
+        getSelection().setBaseAndExtent(n, i, n, i + t.length);
+        return true;
+    }
+    return false;
+}"""
+
+
+def _escrever(pagina, linhas: list[str]) -> None:
+    for i, linha in enumerate(linhas):
+        if i:
+            pagina.keyboard.press("Shift+Enter")
+        pagina.keyboard.insert_text(linha)
+
+
+def preencher(pagina, minuta: Minuta) -> None:
+    """Preenche a tabela e o corpo do modelo no editor aberto em `pagina` e confere a
+    formatação antes de salvar. Não salva."""
+    corpo = pagina.locator(CORPO)
+    corpo.wait_for(timeout=ESPERA_EDITOR_MS)
+    if minuta.processo not in corpo.inner_text():
+        raise ErroSEI("o corpo do documento aberto no editor é de outro processo")
+
+    tabela = corpo.locator("table")
+    for linha in minuta.linhas:
+        tr = next((achadas for texto in linha.procura
+                   if (achadas := tabela.locator("tr").filter(has_text=texto)).count() == 1), None)
+        if tr is None:
+            raise ErroSEI(f"o modelo não tem a linha {linha.procura[0]} na tabela")
+        celulas = tr.locator("td, th")
+        if celulas.count() != 2:
+            raise ErroSEI(f"linha {linha.procura[0]} da tabela fora do formato rótulo | valor")
+        for celula, texto in ((celulas.nth(1), linha.valor), (celulas.nth(0), linha.rotulo)):
+            celula.click()
+            celula.evaluate(_SELECIONAR_CELULA)
+            _escrever(pagina, texto)
+
+    ultimo = corpo.locator(":scope > p").last
+    if ultimo.inner_text().strip():
+        raise ErroSEI("o modelo não tem o parágrafo vazio depois da tabela")
+    ultimo.click()
+    pagina.keyboard.press("End")
+    for i, paragrafo in enumerate(minuta.paragrafos):
+        if i:
+            pagina.keyboard.press("Enter")
+        atalho = ("Control+i" if paragrafo[0].startswith(ABRE_ITALICO)
+                  else "Control+b" if paragrafo[0].startswith(ABRE_NEGRITO) else None)
+        if atalho:
+            pagina.keyboard.press(atalho)
+        _escrever(pagina, paragrafo)
+        if atalho:
+            pagina.keyboard.press(atalho)
+
+    for trecho in minuta.negritos:
+        for _ in range(12):
+            if not corpo.evaluate(_SELECIONAR_TRECHO, trecho):
+                break
+            pagina.keyboard.press("Control+b")
+
+    for texto in minuta.italicos:
+        if not corpo.locator("em, i").filter(has_text=texto[:40]).count():
+            raise ErroSEI(f"o itálico não pegou: {texto[:60]}")
+    for texto in minuta.negritos:
+        if not corpo.locator("strong, b").filter(has_text=texto).count():
+            raise ErroSEI(f"o negrito não pegou: {texto[:60]}")
+
+
+def incluir(cliente: ClienteSEI, banco: Banco, alvo: Cadastro, minuta: Minuta,
             acesso: str | None, hipotese: str | None) -> str:
-    """Cria o documento pelo navegador, escreve a minuta no editor e confere o que ficou
-    gravado. Devolve o título do documento na árvore (com o número SEI)."""
+    """Cria o documento pelo navegador, preenche o modelo com a minuta e confere o que
+    ficou gravado. Devolve o título do documento na árvore (com o número SEI)."""
     from playwright.sync_api import sync_playwright
+
+    numero = minuta.processo
 
     def mesmo_tipo(no: arvore.No) -> bool:
         titulo = re.sub(r"\s*(?:\d+(?:/\d{4})?\s*)?\(\d+\)\s*$", "", no.titulo)
@@ -175,91 +257,108 @@ def incluir(cliente: ClienteSEI, banco: Banco, alvo: Cadastro, numero: str, text
 
     with sync_playwright() as pw:
         navegador = pw.chromium.launch(channel="msedge", headless=False)
-        ctx = navegador.new_context()
-        # O navegador entra com a sessão que o cliente HTTP já abriu: sem novo login.
-        host = urlsplit(alvo.url).hostname
-        ctx.add_cookies([dict(name=c.name, value=c.value, domain=c.domain, path=c.path, secure=c.secure)
-                         for c in cliente.http.cookies.jar if c.domain.lstrip(".") == host])
-        page = ctx.new_page()
-        page.goto(urljoin(cliente.base, cliente.link_controle))
-        pesquisa = page.locator('#frmProtocoloPesquisaRapida input[name="txtPesquisaRapida"]')
-        pesquisa.fill(numero)
-        pesquisa.press("Enter")
-        page.frame_locator("#ifrArvore").locator("#frmArvore").wait_for(state="attached")
-        quadro = page.locator("#ifrArvore").element_handle().content_frame()
-        raiz = next((n for n in arvore.ler_nos(quadro.content()) if n.tipo == "PROCESSO" and n.pai is None), None)
-        if raiz is None or raiz.id != alvo.arvore.raiz.id or raiz.titulo != numero:
-            raise ErroSEI("o navegador abriu outro processo")
-        # Preserva o conjunto de quadros que o SEI usa para abrir o editor em popup.
-        painel = page.locator("#ifrConteudoVisualizacao").element_handle().content_frame()
-        painel.goto(alvo.url)
-        expandir = painel.get_by_title("Exibir todos os tipos", exact=True)
-        if expandir.count():
-            expandir.click()
-        painel.locator("#frmDocumentoEscolherTipo").get_by_text(alvo.nome, exact=True).click()
-        form = painel.locator("#frmDocumentoCadastro")
-        form.wait_for(state="attached")
-        if (form.locator("#hdnIdSerie").input_value() != alvo.serie
-                or form.locator("#hdnIdProcedimento").input_value() != alvo.arvore.raiz.id):
-            raise ErroSEI("processo ou tipo mudou no navegador")
-        if form.locator("#selUnidadesReabertura").is_visible():
-            raise ErroSEI("o processo precisa ser reaberto; confira a caixa antes da inclusão")
-        if acesso:
-            form.locator(ACESSOS[acesso]).check()
-        if not form.locator('input[name="rdoNivelAcesso"]:checked').count():
-            raise ErroSEI("o SEI exige o nível de acesso: informe --acesso")
-        hipoteses = form.locator("#selHipoteseLegal")
-        if hipoteses.is_visible() and hipotese:
-            hipoteses.select_option(label=hipotese)
-        if hipoteses.is_visible() and hipoteses.input_value() in ("", "0", "null"):
-            raise ErroSEI("informe --hipotese com o nome que o SEI mostra")
+        try:
+            ctx = navegador.new_context()
+            # O navegador entra com a sessão que o cliente HTTP já abriu: sem novo login.
+            host = urlsplit(alvo.url).hostname
+            ctx.add_cookies([dict(name=c.name, value=c.value, domain=c.domain, path=c.path, secure=c.secure)
+                             for c in cliente.http.cookies.jar if c.domain.lstrip(".") == host])
+            page = ctx.new_page()
+            page.set_default_timeout(60_000)
+            page.goto(urljoin(cliente.base, cliente.link_controle), wait_until="domcontentloaded")
+            pesquisa = page.locator('input[name="txtPesquisaRapida"]')
+            pesquisa.fill(numero)
+            pesquisa.press("Enter")
+            page.frame_locator("#ifrArvore").locator("#frmArvore").wait_for(state="attached")
+            quadro = page.frame(name="ifrArvore")
+            raiz = next((n for n in arvore.ler_nos(quadro.content()) if n.tipo == "PROCESSO" and n.pai is None), None)
+            if raiz is None or raiz.id != alvo.arvore.raiz.id or raiz.titulo != numero:
+                raise ErroSEI("o navegador abriu outro processo")
 
-        if not banco.reservar_inclusao(digitos, alvo.serie, cliente.unidade_atual):
-            raise ErroSEI("já houve tentativa para este processo e tipo; confira a árvore antes de repetir")
-        form.locator("#btnSalvar").first.click()
+            # Incluir Documento pela barra do processo, como uma pessoa faria: o editor só
+            # abre em popup a partir desse conjunto de quadros.
+            painel = _esperar_quadro(page, lambda f: f.get_by_title("Incluir Documento", exact=True).first)
+            painel.get_by_title("Incluir Documento", exact=True).first.click()
+            painel = _esperar_quadro(page, lambda f: f.locator("#frmDocumentoEscolherTipo"))
+            painel.locator("#hdnFiltroSerie").wait_for(state="attached")
+            with painel.expect_navigation(wait_until="domcontentloaded"):
+                painel.evaluate("() => exibirSeries('T')")
+            item = painel.get_by_text(alvo.nome, exact=True)
+            item.wait_for(state="attached")
+            if f"escolher({alvo.serie})" not in (item.get_attribute("onclick") or ""):
+                raise ErroSEI("o tipo na tela não é o conferido")
+            with painel.expect_navigation(wait_until="domcontentloaded"):
+                item.evaluate("el => el.click()")
+            form = painel.locator("#frmDocumentoCadastro")
+            form.wait_for(state="attached")
+            if (form.locator("#hdnIdSerie").input_value() != alvo.serie
+                    or form.locator("#hdnIdProcedimento").input_value() != alvo.arvore.raiz.id):
+                raise ErroSEI("processo ou tipo mudou no navegador")
+            if form.locator("#selUnidadesReabertura").is_visible():
+                raise ErroSEI("o processo precisa ser reaberto; confira a caixa antes da inclusão")
+            if acesso:
+                opcao = ACESSOS[acesso]
+                painel.locator(f"label[for={opcao[1:]}]:visible").first.click()
+                if not form.locator(opcao).is_checked():
+                    raise ErroSEI(f"o nível de acesso {acesso} não ficou marcado")
+            if not form.locator('input[name="rdoNivelAcesso"]:checked').count():
+                raise ErroSEI("o SEI exige o nível de acesso: informe --acesso")
+            hipoteses = form.locator("#selHipoteseLegal")
+            if hipoteses.is_visible() and hipotese:
+                hipoteses.select_option(label=hipotese)
+            if hipoteses.is_visible() and hipoteses.input_value() in ("", "0", "null"):
+                raise ErroSEI("informe --hipotese com o nome que o SEI mostra")
 
-        # O SEI pode demorar a mostrar o documento: relê a árvore algumas vezes, sem
-        # nunca repetir o Salvar.
-        anteriores = {n.id for n in alvo.arvore.documentos}
-        novos: list[arvore.No] = []
-        for _ in range(CONFERENCIAS):
-            time.sleep(ESPERA_CONFERENCIA)
-            atual = cliente.abrir_processo(numero)
-            novos = [n for n in atual.documentos if n.id not in anteriores and mesmo_tipo(n)] if atual else []
-            if novos:
-                break
-        if len(novos) != 1:
-            raise ErroSEI("gravação enviada, mas o documento não apareceu uma única vez; confira a árvore")
-        doc = novos[0]
-        if not doc.src:
-            raise ErroSEI(f"documento {doc.titulo} criado sem visualização para conferência")
+            if not banco.reservar_inclusao(digitos, alvo.serie, cliente.unidade_atual):
+                raise ErroSEI("já houve tentativa para este processo e tipo; confira a árvore antes de repetir")
+            with ctx.expect_page(timeout=ESPERA_EDITOR_MS) as popup:
+                form.locator("#btnSalvar:visible").first.click()
+            editor = popup.value
+            editor.set_default_timeout(60_000)
+            preencher(editor, minuta)
+            editor.get_by_role("button", name="Salvar", exact=True).click()
+            editor.wait_for_timeout(2500)
+        finally:
+            navegador.close()
 
-        numeracao = None
+    # Conferência pelo HTTP: o documento novo, uma única vez, com tudo o que a minuta pede.
+    anteriores = {n.id for n in alvo.arvore.documentos}
+    novos: list[arvore.No] = []
+    for _ in range(CONFERENCIAS):
+        atual = cliente.abrir_processo(numero)
+        novos = [n for n in atual.documentos if n.id not in anteriores and mesmo_tipo(n)] if atual else []
+        if novos:
+            break
+        time.sleep(ESPERA_CONFERENCIA)
+    if len(novos) != 1 or not novos[0].src:
+        raise ErroSEI("gravação enviada, mas o documento não apareceu uma única vez; confira a árvore")
+    doc = novos[0]
+    falhas: list[str] = []
+    for _ in range(CONFERENCIAS):
+        html = _texto(cliente, doc.src)
+        falhas = conferir(html, minuta)
         if chave(alvo.nome) == chave(DECISAO_1A_INSTANCIA):
-            numeracao = numero_decisao(_texto(cliente, doc.src))
-            texto = texto.replace(MARCA_NUMERO, numeracao)
+            try:
+                numero_decisao(" ".join(HTMLParser(html).text(separator=" ").split()))
+            except ErroSEI as e:
+                falhas.append(str(e))
+        if not falhas:
+            break
+        time.sleep(ESPERA_CONFERENCIA)
+    if falhas:
+        raise ErroSEI(f"documento {doc.titulo} criado, mas não confere: {'; '.join(falhas[:5])}")
+    banco.concluir_inclusao(digitos, alvo.serie, doc.titulo)
+    return doc.titulo
 
-        prazo = time.monotonic() + 12
-        while time.monotonic() < prazo:
-            editores = [p for p in ctx.pages if not p.is_closed()
-                        and parse_qs(urlsplit(p.url).query).get("id_documento") == [doc.id]]
-            areas = [f.locator('[contenteditable="true"]:visible') for p in editores for f in p.frames]
-            vazias = [el for area in areas for el in area.all() if not el.inner_text().strip()]
-            if len(vazias) == 1:
-                break
-            page.wait_for_timeout(250)
-        else:
-            raise ErroSEI(f"documento {doc.titulo} criado, mas o editor não mostrou um único campo vazio")
-        vazias[0].fill(texto)
-        vazias[0].page.get_by_title("Salvar", exact=True).first.click()
 
-        esperado = " ".join(texto.split())
-        for _ in range(CONFERENCIAS):
-            corpo = _texto(cliente, doc.src)
-            if esperado in corpo and (numeracao is None or numero_decisao(corpo) == numeracao):
-                break
-            time.sleep(ESPERA_CONFERENCIA)
-        else:
-            raise ErroSEI(f"documento {doc.titulo} criado; o conteúdo gravado precisa ser conferido no SEI")
-        banco.concluir_inclusao(digitos, alvo.serie, doc.titulo)
-        return doc.titulo
+def _esperar_quadro(page, localizar, tentativas: int = 40):
+    """O quadro da tela do processo em que `localizar(quadro)` aparece."""
+    for _ in range(tentativas):
+        for quadro in page.frames:
+            try:
+                if localizar(quadro).count() and localizar(quadro).first.is_visible():
+                    return quadro
+            except Exception:   # quadro que navegou no meio da busca
+                continue
+        page.wait_for_timeout(250)
+    raise ErroSEI("a tela do processo não mostrou o que se esperava (Incluir Documento ou tipos)")

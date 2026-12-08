@@ -43,8 +43,8 @@ SEI ainda precisa ser testada.
 
 O preenchimento que funcionou no piloto, com a tabela e a formatação acima, está em
 [`scripts/referencia/preencher-decisao-1a-instancia.cjs`](../scripts/referencia/preencher-decisao-1a-instancia.cjs).
-Não roda pelo `omnius`: fica como a receita para quando o `--gravar` passar a preencher o
-modelo da decisão. O cabeçalho do arquivo descreve cada passo e a entrada esperada.
+O `--gravar` segue os mesmos passos, em Python (`src/omnius/inclusao.py`, função
+`preencher`). O script fica como a receita original; o cabeçalho dele descreve cada passo.
 
 ## Entrada pelo Omnius
 
@@ -68,20 +68,46 @@ uv run omnius --unidade "EI CT Itaituba" incluir-documento --lista processos.txt
 Cada processo conferido ou criado, e cada erro, vai para o log do dia em `logs/` (evento
 `inclusao`).
 
-### Gravação (experimental)
+### Gravação
 
-`--gravar --minutas PASTA` cria o documento e escreve a minuta. A pasta tem um TXT UTF-8
-por processo, nomeado pelos 17 dígitos (ex.: `99999999999202699.txt`). Na minuta,
-`{{NUMERO_DECISAO}}` é trocado pelo número que o SEI deu à decisão.
+`--gravar --minutas PASTA` cria o documento e preenche o modelo. Requer o Microsoft Edge e
+a dependência opcional (`uv sync --extra inclusao`). Informe `--acesso publico|restrito|sigiloso`
+e, quando o formulário exigir, `--hipotese` com o rótulo do SEI.
 
-Requer o Microsoft Edge e a dependência opcional (`uv sync --extra inclusao`). Informe
-`--acesso publico|restrito|sigiloso` e, quando o formulário exigir, `--hipotese` com o
-rótulo do SEI.
+A pasta tem um TXT UTF-8 por processo, nomeado pelos 17 dígitos (ex.:
+`99999000001202611.txt`). O primeiro bloco é a tabela; os blocos seguintes, separados por
+linha em branco, são os parágrafos:
 
-Hoje o `--gravar` escreve a minuta inteira no único campo vazio do editor. O modelo
-encontrado no piloto traz uma tabela já preenchida e campos dentro do corpo, então a
-gravação ainda precisa ser validada de ponta a ponta (ou adaptada ao preenchimento de
-referência acima).
+```text
+PROCESSO 99999.000001/2026-11
+INTERESSADO: AUTOR NÃO IDENTIFICADO
+TERMO DE EMBARGO: ABCD1234
+UNIDADE DE CONSERVAÇÃO: PARQUE NACIONAL FICTÍCIO
+
+Trata-se de processo administrativo instaurado [...] a partir do Termo de Embargo ABCD1234 [...]:
+
+“Descrição da infração copiada do termo.”
+
+Decide-se pela homologação do Termo de Embargo ABCD1234. [...]
+
+Equipe de Julgamento Unificada de Primeira Instância
+EJUNI/CGPRO/ICMBio
+```
+
+- A linha `PROCESSO` tem de ser a do processo do arquivo; minuta trocada é recusada antes
+  de ir ao SEI. Todas as minutas do lote são lidas antes do login.
+- Sem `CPF`, a tabela recebe `-------`, como no piloto.
+- As linhas que começam com `TERMO` (ex.: `TERMO DE EMBARGO`, `TERMOS DE APREENSÃO`) vão
+  juntas para a linha **AUTO DE INFRAÇÃO** do modelo, com o rótulo trocado. Vários códigos
+  na mesma linha ficam separados por `;`.
+- Linhas seguidas num mesmo bloco ficam no mesmo parágrafo, com quebra de linha.
+- Formatação, pelas regras do piloto: o parágrafo que começa com aspas vai em *itálico*;
+  a assinatura (`Equipe de Julgamento...`, `EJUNI/...`) vai em **negrito**; cada menção
+  `Termo de <tipo> <código>` dos termos da tabela vai em **negrito**.
+
+O número da decisão vem do modelo do SEI. Depois de salvar, o comando baixa o documento e
+confere o número no título, cada valor da tabela, cada parágrafo, o itálico e o negrito.
+Só então a inclusão fica `ok` no banco.
 
 ### Quando algo dá errado
 

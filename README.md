@@ -87,7 +87,7 @@ uv run omnius --help
 | `validar` | Relatório da coleta das árvores em `dados/relatorios/` |
 | `documentos` | Baixa documentos (`--todos`, `--lista`, `--sem-digitalizacao`, `--limite-mb`, `--paralelo`, `--selecao gaijul\|tudo`, `--sem-unidades-extra`, `--resumido`) |
 | `ocr` | OCR em Docker dos PDFs sem texto |
-| `incluir-documento` | Confere a inclusão de um documento interno por processo (`--tipo`, `--processo`, `--lista`); com `--gravar --minutas`, cria (experimental). Exige `--unidade` |
+| `incluir-documento` | Confere a inclusão de um documento interno por processo (`--tipo`, `--processo`, `--lista`); com `--gravar --minutas`, cria e preenche. Exige `--unidade` |
 
 ## Lista de uma caixa
 
@@ -140,8 +140,8 @@ uv run omnius --unidade "EI CT Itaituba" incluir-documento --lista processos.txt
 ```
 
 A caixa vem sempre de `--unidade`, nunca da padrão. Com `--gravar --minutas PASTA`
-(experimental, requer `uv sync --extra inclusao` e o Microsoft Edge), cria o documento e
-escreve a minuta de cada processo. A tentativa fica reservada no banco antes do Salvar, para
+(requer `uv sync --extra inclusao` e o Microsoft Edge), cria o documento e preenche a
+tabela e o corpo do modelo com a minuta de cada processo, com a formatação do piloto. A tentativa fica reservada no banco antes do Salvar, para
 não criar documento repetido, e cada resultado vai para o log.
 
 O caminho no SEI, a preparação das minutas, a gravação e o que fazer quando algo falha estão
