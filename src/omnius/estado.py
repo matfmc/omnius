@@ -64,6 +64,15 @@ CREATE TABLE IF NOT EXISTS arquivo (                -- documentos baixados (docu
     unidade      TEXT,                              -- unidade do SEI que abriu o documento
     PRIMARY KEY (numero, ordem)
 );
+CREATE TABLE IF NOT EXISTS inclusao (               -- documentos internos criados (inclusao.py)
+    numero     TEXT NOT NULL,                       -- só dígitos
+    serie      TEXT NOT NULL,                       -- id do tipo de documento no SEI
+    estado     TEXT NOT NULL,                       -- em_conferencia | ok
+    documento  TEXT,                                -- título na árvore, com o número SEI
+    unidade    TEXT,                                -- caixa em que foi criado
+    tentado_em TEXT NOT NULL,
+    PRIMARY KEY (numero, serie)
+);
 """
 
 # Colunas acrescentadas depois que o banco já existia: (tabela, coluna, tipo).
@@ -169,3 +178,17 @@ class Banco:
     def contagem(self) -> dict[str, int]:
         return dict(self.con.execute(
             "SELECT status, count(*) FROM processo GROUP BY status ORDER BY 2 DESC"))
+
+    def reservar_inclusao(self, numero: str, serie: str, unidade: str | None) -> bool:
+        """Marca a tentativa de incluir o documento antes do Salvar. False se já houve
+        uma: a reserva não se desfaz sozinha, quem supervisiona confere a árvore."""
+        with self.con:
+            cursor = self.con.execute(
+                "INSERT OR IGNORE INTO inclusao(numero, serie, estado, unidade, tentado_em) "
+                "VALUES (?, ?, 'em_conferencia', ?, ?)", (numero, serie, unidade, _agora()))
+        return cursor.rowcount == 1
+
+    def concluir_inclusao(self, numero: str, serie: str, documento: str) -> None:
+        with self.con:
+            self.con.execute("UPDATE inclusao SET estado = 'ok', documento = ? WHERE numero = ? AND serie = ?",
+                             (documento, numero, serie))

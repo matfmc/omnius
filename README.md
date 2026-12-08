@@ -8,7 +8,8 @@ autos de infração do GAIJUL.
 A coleta é por HTTP simples, sem navegador. O caminho pelas telas do SEI está em
 [`docs/reconhecimento-sei.md`](docs/reconhecimento-sei.md).
 
-O app só coleta. O tratamento do que foi coletado (regex, leituras, painel,
+O app coleta; a exceção é `incluir-documento`, que cria documentos internos (ver
+[Inclusão de documentos](#inclusão-de-documentos-internos)). O tratamento do que foi coletado (regex, leituras, painel,
 correções e cargas para o GAIJUL) é trabalho à parte; o das rodadas 1 e 2 está
 documentado fora deste repositório, com o código na tag `tratamento-2026-10-08`.
 
@@ -66,8 +67,8 @@ andamentos e download dos documentos. Tudo o que acontece quando uma pessoa nave
 processo também acontece com o Omnius. O acesso fica registrado em nome dela, o processo pode
 ficar como visualizado na caixa usada, e caixas com automatizações (distribuição automática,
 controle de prazo, filas que andam quando o processo é aberto) podem reagir e gerar conflitos.
-Ele não assina, não tramita, não inclui nem edita documento: só lê e baixa. Antes de rodar numa
-caixa com automatização, combine com a equipe dela.
+Ele não assina nem tramita. Só `incluir-documento --gravar` inclui e edita documento; os demais
+comandos só leem e baixam. Antes de rodar numa caixa com automatização, combine com a equipe dela.
 
 ## Comandos
 
@@ -86,6 +87,7 @@ uv run omnius --help
 | `validar` | Relatório da coleta das árvores em `dados/relatorios/` |
 | `documentos` | Baixa documentos (`--todos`, `--lista`, `--sem-digitalizacao`, `--limite-mb`, `--paralelo`, `--selecao gaijul\|tudo`, `--sem-unidades-extra`, `--resumido`) |
 | `ocr` | OCR em Docker dos PDFs sem texto |
+| `incluir-documento` | Confere a inclusão de um documento interno por processo (`--tipo`, `--processo`, `--lista`); com `--gravar --minutas`, cria (experimental). Exige `--unidade` |
 
 ## Lista de uma caixa
 
@@ -126,3 +128,23 @@ uv run pytest
 ```
 
 Os testes usam páginas sintéticas no formato do SEI, com dados fictícios.
+
+## Inclusão de documentos internos
+
+`omnius incluir-documento` cria um documento interno (no piloto, a Decisão de Julgamento de
+1ª instância) em cada processo de uma lista. Sem `--gravar`, só confere o caminho até o
+formulário Gerar Documento e para antes de salvar:
+
+```powershell
+uv run omnius --unidade "EI CT Itaituba" incluir-documento --lista processos.txt --tipo "Decisão de Julgamento - 1ª Instância"
+```
+
+A caixa vem sempre de `--unidade`, nunca da padrão. Com `--gravar --minutas PASTA`
+(experimental, requer `uv sync --extra inclusao` e o Microsoft Edge), cria o documento e
+escreve a minuta de cada processo. A tentativa fica reservada no banco antes do Salvar, para
+não criar documento repetido, e cada resultado vai para o log.
+
+O caminho no SEI, a preparação das minutas, a gravação e o que fazer quando algo falha estão
+no [guia de inclusão de decisões](docs/inclusao-decisoes-sei.md). As instruções de
+preenchimento da decisão validadas no piloto ficam em
+[`scripts/referencia/`](scripts/referencia/preencher-decisao-1a-instancia.cjs).

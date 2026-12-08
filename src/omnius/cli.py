@@ -10,6 +10,8 @@
     omnius validar                     relatório de conferência em dados/relatorios/
     omnius documentos --todos          baixa os documentos selecionados e extrai o texto
     omnius ocr                         OCR (Docker) dos PDFs que vieram só com imagem
+    omnius --unidade X incluir-documento --tipo T --lista arq
+                                       confere a inclusão de documento (--gravar: cria)
 
 Saída pensada para ser lida por quem supervisiona (e pelo Claude): uma linha por
 processo na tela e o mesmo evento em JSONL em logs/.
@@ -864,6 +866,68 @@ def validar() -> None:
     for cat, v in dados["categorias"].items():
         typer.echo(f"  {cat}: {v['processos']} processos, {v['documentos']} documentos")
     typer.echo(f"relatório completo: {arquivo}")
+
+
+@app.command("incluir-documento")
+def incluir_documento(
+    tipo: Annotated[str, typer.Option(help="Nome do tipo de documento interno no SEI.")],
+    processo: Annotated[Optional[list[str]], typer.Option(help="Número do processo (repetível).")] = None,
+    lista: Annotated[Optional[Path], typer.Option(help="Arquivo UTF-8 com um processo por linha.")] = None,
+    minutas: Annotated[Optional[Path], typer.Option(
+        help="Pasta com um TXT UTF-8 por processo, nomeado pelos 17 dígitos.")] = None,
+    gravar: Annotated[bool, typer.Option(
+        "--gravar", help="EXPERIMENTAL: cria o documento no SEI e escreve a minuta.")] = False,
+    acesso: Annotated[Optional[str], typer.Option(help="Nível de acesso: publico, restrito ou sigiloso.")] = None,
+    hipotese: Annotated[Optional[str], typer.Option(help="Hipótese legal, como o SEI a mostra.")] = None,
+) -> None:
+    """Confere, processo a processo, o caminho até o formulário Gerar Documento, sem salvar.
+    Com --gravar (experimental), cria o documento e escreve a minuta de cada processo."""
+    from .inclusao import ACESSOS, cadastro, incluir, ler_lote
+
+    # Único comando que escreve no SEI: a caixa tem de ser escolhida, nunca a padrão.
+    if not (_opcoes["unidade"] or "").strip() or not tipo.strip():
+        raise typer.BadParameter("informe --unidade antes do comando e --tipo depois")
+    if gravar and not minutas:
+        raise typer.BadParameter("--gravar exige --minutas")
+    if acesso and acesso not in ACESSOS:
+        raise typer.BadParameter(f"--acesso deve ser {', '.join(ACESSOS)}")
+    try:
+        lote = ler_lote(processo or [], lista, minutas)
+    except (OSError, ErroSEI) as e:
+        raise typer.BadParameter(str(e)) from e
+    if gravar:
+        from importlib.util import find_spec
+        if find_spec("playwright") is None:
+            raise typer.BadParameter("instale o suporte ao editor com: uv sync --extra inclusao")
+
+    cfg = _config_sei("incluir-documento")
+    registrar = Registro(cfg)
+    banco = Banco(cfg.banco)
+    cliente = ClienteSEI(cfg)
+    registrar("inicio", comando="incluir-documento", tipo=tipo, processos=len(lote), gravar=gravar)
+    numero = None
+    try:
+        cliente.login()
+        for i, (numero, texto) in enumerate(lote.items(), 1):
+            alvo = cadastro(cliente, numero, tipo)
+            if not gravar:
+                registrar("inclusao", numero=numero, status="conferido", tipo=alvo.nome, serie=alvo.serie)
+                typer.echo(f"[{i}/{len(lote)}] {numero} cadastro conferido ({alvo.nome}); parado antes de Salvar")
+                continue
+            documento = incluir(cliente, banco, alvo, numero, texto, acesso, hipotese)
+            registrar("inclusao", numero=numero, status="criado", tipo=alvo.nome, serie=alvo.serie,
+                      documento=documento)
+            typer.echo(f"[{i}/{len(lote)}] {numero} criado: {documento}")
+    except ErroSEI as e:
+        registrar("inclusao", numero=numero, status="erro", erro=str(e))
+        typer.echo(f"interrompido em {numero}: {e}", err=True)
+        raise typer.Exit(1) from e
+    except Exception as e:   # erro do navegador: fica no log antes de subir
+        registrar("inclusao", numero=numero, status="erro", erro=f"{type(e).__name__}: {e}")
+        raise
+    finally:
+        cliente.fechar()
+        banco.fechar()
 
 
 if __name__ == "__main__":

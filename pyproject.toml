@@ -16,6 +16,10 @@ dependencies = [
 [project.scripts]
 omnius = "omnius.cli:app"
 
+[project.optional-dependencies]
+# Só para `incluir-documento --gravar`, que usa o editor do SEI pelo navegador.
+inclusao = ["playwright>=1.50,<2"]
+
 [dependency-groups]
 dev = ["pytest>=8"]
 
